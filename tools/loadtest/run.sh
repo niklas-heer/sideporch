@@ -11,7 +11,10 @@
 # when 95% of messages post and reach everyone else within LIMIT_MS, nothing
 # fails, and no connection falls behind; the steps stop at the first
 # failure. Results go to tools/loadtest/results/ as JSON lines, one file
-# per image and size.
+# per image and size. Near a size's limit, results vary from run to run;
+# set RUN to repeat a run without replacing the earlier ones' results:
+#
+#   for run in 1 2 3; do RUN=$run tools/loadtest/run.sh "0.5:512m" "3200 4000 4800"; done
 #
 # The accounts are created once, with SEED_IMAGE, and every run starts from
 # a copy of that data; SEED_IMAGE should be the oldest image under test, so
@@ -90,7 +93,7 @@ fi
 for size in $SIZES; do
   cpus=${size%%:*}
   memory=${size#*:}
-  out="$RESULTS/$LABEL-$cpus-cpu-$memory.jsonl"
+  out="$RESULTS/$LABEL-$cpus-cpu-$memory${RUN:+-run$RUN}.jsonl"
   : >"$out"
   echo "== $IMAGE: $cpus CPU, $memory memory"
   docker rm -f "$SERVER" >/dev/null 2>&1 || true
