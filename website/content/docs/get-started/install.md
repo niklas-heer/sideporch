@@ -97,7 +97,9 @@ brew services start sideporch   # keep it running, with data in $(brew --prefix)
 nix run github:niklas-heer/sideporch
 ```
 
-On NixOS, import the flake's module and turn it on. It runs Sideporch as a systemd service with its data in `/var/lib/sideporch`:
+Nix builds Sideporch from source and runs its tests first, which takes a while the first time. Without a version, that is the newest commit on `main`, not the latest release. To run a release, name its tag: `nix run github:niklas-heer/sideporch/v0.7.0`.
+
+On NixOS, import the flake's module and turn it on. It runs Sideporch as a systemd service with its data in `/var/lib/sideporch`. As written here it follows `main`; to stay on a release, put its tag in the URL, such as `github:niklas-heer/sideporch/v0.7.0`.
 
 ```nix
 {
