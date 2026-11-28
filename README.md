@@ -73,7 +73,7 @@ Docker, Homebrew, Nix and NixOS work too. The documentation walks through [insta
 - **Updates you hear about**, security fixes first, installed from the browser or by Sideporch itself, and only when signed. [Updating](https://sideporch.app/docs/get-started/update/)
 - **Backups** from the browser or on a schedule, and **import from Slack**. [Backups](https://sideporch.app/docs/community/server/backups/)
 - **Webhooks and Lua automations**, written and tested in the browser, or by AI through MCP, and shared between servers as files. [Automations](https://sideporch.app/docs/integrations/automations/), [examples](https://sideporch.app/docs/integrations/automations/examples/)
-- **Small**: half a CPU and 512 MB served 4,800 people online at once in load tests. [How big a server](https://sideporch.app/docs/community/server/server-size/)
+- **Small**: half a CPU and 512 MB served 4,000 people online at once in load tests. [How big a server](https://sideporch.app/docs/community/server/server-size/)
 
 ![The automation editor: a Lua script that asks for deploy approvals, with what it listens to, a test run panel and Ask AI.](website/static/img/0.7.1/automation.webp)
 
