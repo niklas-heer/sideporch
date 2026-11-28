@@ -80,6 +80,8 @@ volumes:
 
 Images are tagged `latest`, each version (`0.4.0`) and each minor version (`0.4`), and `main` for the newest development build. Both x86-64 and ARM64 are published. The image has no shell; run commands with `docker exec sideporch /sideporch …`.
 
+Images before 0.7.1 stop right away with `disk I/O error` on a new volume: they have no `/tmp`, so the database has nowhere for its temporary files. To run one of those, add `-e SQLITE_TMPDIR=/data` to `docker run`, or `SQLITE_TMPDIR: /data` under `environment:` in Compose. From 0.7.1 on, Sideporch keeps those files in its data directory by itself when the system has no writable temporary directory.
+
 ## Homebrew
 
 On macOS and Linux:

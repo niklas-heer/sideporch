@@ -24,12 +24,16 @@ type SideporchCi {
   ])
 
   """
-  The pinned mise image (built on the official Rust image), with the
-  project's tools installed and the source mounted.
+  The pinned mise image, built on the official Rust image.
+  """
+  let miseImage: String! = "ghcr.io/jdx/mise:2026.9.5@sha256:d549958171c177f113e62ddba5afdfb9e245d699ac457148e4b7b0da7af3b0b7"
+
+  """
+  The mise image with the project's tools installed and the source mounted.
   """
   let toolchain: Container! {
     container
-      .from("ghcr.io/jdx/mise:2026.9.5@sha256:d549958171c177f113e62ddba5afdfb9e245d699ac457148e4b7b0da7af3b0b7")
+      .from(miseImage)
       .withoutFile("/mise/config.toml")
       .withWorkdir("/src")
       .withEnvVariable("MISE_TRUSTED_CONFIG_PATHS", "/src")
@@ -102,8 +106,10 @@ type SideporchCi {
   }
 
   """
-  The container image: an empty filesystem with only the static binary. It
-  listens on port 8080 and keeps its data in the /data volume.
+  The container image: an empty filesystem with only the static binary,
+  run as user 10001. It listens on port 8080 and keeps its data in the
+  /data volume. There is no /tmp; Sideporch then keeps SQLite's temporary
+  files in /data.
   """
   pub image(
     """
@@ -133,10 +139,21 @@ type SideporchCi {
   }
 
   """
-  Check that the image starts: run the binary in its empty filesystem.
+  Check that the image serves: start it as its own user with an empty
+  /data, as a fresh volume would be, and fetch its health check and the
+  setup page, which reads the new database.
   """
   pub imageSmoke(arch: String! = "amd64", executable: File): String! {
-    image(arch: arch, executable: executable).withExec(["/sideporch", "--version"], useEntrypoint: false).stdout
+    let server = image(arch: arch, executable: executable).asService(useEntrypoint: true)
+    container
+      .from(miseImage)
+      .withServiceBinding("sideporch", server)
+      .withExec([
+        "sh",
+        "-c",
+        "curl -fsS --retry 10 --retry-all-errors --retry-delay 1 http://sideporch:8080/healthz && curl -fsS -o /dev/null http://sideporch:8080/setup && echo ', /setup opens'",
+      ])
+      .stdout
   }
 
   """

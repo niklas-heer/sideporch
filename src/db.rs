@@ -923,11 +923,75 @@ impl Db {
 /// the automation runtime keeps its own for automation data.
 pub fn connect(path: &Path) -> AppResult<Connection> {
     let conn = Connection::open(path)?;
+    TEMP_DIRECTORY.call_once(|| keep_temp_files_beside(&conn, path));
     conn.pragma_update(None, "journal_mode", "WAL")?;
     conn.pragma_update(None, "synchronous", "NORMAL")?;
     conn.pragma_update(None, "foreign_keys", "ON")?;
     conn.pragma_update(None, "busy_timeout", 5000)?;
     Ok(conn)
+}
+
+/// Whether `SQLite` has been given a place for its temporary files. Checked
+/// once, on the first connection, before anything else uses `SQLite`: the
+/// setting is global, and changing it while another thread is in `SQLite`
+/// isn't safe.
+static TEMP_DIRECTORY: std::sync::Once = std::sync::Once::new();
+
+/// `SQLite` writes some temporary files (sorting, building an index, a
+/// statement's undo journal) to the first writable directory among
+/// `SQLITE_TMPDIR`, `TMPDIR`, `/var/tmp`, `/usr/tmp`, `/tmp` and the
+/// working directory. A minimal container image running as its own user
+/// has none of them, and the first query that needs one fails with only
+/// "disk I/O error". Then the database's own directory takes them; `SQLite`
+/// deletes each file as soon as it has opened it.
+#[cfg(unix)]
+fn keep_temp_files_beside(conn: &Connection, path: &Path) {
+    if sqlite_temp_candidates()
+        .iter()
+        .any(|dir| is_writable_dir(dir))
+    {
+        return;
+    }
+    let parent = path
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let dir = parent.canonicalize().unwrap_or_else(|_| parent.to_owned());
+    match conn.pragma_update(None, "temp_store_directory", dir.to_string_lossy()) {
+        Ok(()) => tracing::info!(
+            dir = %dir.display(),
+            "no writable temporary directory (such as /tmp); keeping SQLite's temporary files in the data directory"
+        ),
+        Err(error) => tracing::warn!(
+            %error,
+            "no writable temporary directory (such as /tmp), and the data directory can't take SQLite's temporary files; set SQLITE_TMPDIR"
+        ),
+    }
+}
+
+#[cfg(not(unix))]
+fn keep_temp_files_beside(_conn: &Connection, _path: &Path) {}
+
+/// Where `SQLite` looks for a temporary directory on Unix, in its order.
+#[cfg(unix)]
+fn sqlite_temp_candidates() -> Vec<PathBuf> {
+    ["SQLITE_TMPDIR", "TMPDIR"]
+        .into_iter()
+        .filter_map(std::env::var_os)
+        .map(PathBuf::from)
+        .chain(["/var/tmp", "/usr/tmp", "/tmp", "."].map(PathBuf::from))
+        .collect()
+}
+
+/// Whether a file can be created in `dir`, tried by making one.
+#[cfg(unix)]
+fn is_writable_dir(dir: &Path) -> bool {
+    let probe = dir.join(format!(".sideporch-temp-check-{}", std::process::id()));
+    if std::fs::File::create_new(&probe).is_err() {
+        return false;
+    }
+    let _ = std::fs::remove_file(&probe);
+    true
 }
 
 /// A read-only connection next to the one [`connect`] opens.
@@ -1071,6 +1135,32 @@ pub fn create_at_version(path: &Path, version: i64) -> AppResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_temp_directory_counts_only_if_a_file_can_be_made_in_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a-file");
+        std::fs::write(&file, "").unwrap();
+        assert!(is_writable_dir(dir.path()));
+        assert!(!is_writable_dir(&file));
+        assert!(!is_writable_dir(&dir.path().join("missing")));
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn this_sqlite_can_move_its_temporary_files() {
+        // The fallback for images without /tmp needs the (deprecated)
+        // temp_store_directory pragma. SQLite rejects a directory that
+        // doesn't exist, leaving the setting alone; a build without the
+        // pragma would silently ignore it instead.
+        let conn = Connection::open_in_memory().unwrap();
+        let missing = "/nonexistent/sideporch-temp-check";
+        assert!(
+            conn.pragma_update(None, "temp_store_directory", missing)
+                .is_err()
+        );
+    }
 
     #[test]
     fn every_version_upgrades_to_the_latest() {
