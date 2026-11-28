@@ -106,6 +106,16 @@
 .dark .rich th, .dark .rich blockquote[class^="markdown-alert-"] { background: var(--night-2); }
 .dark .rich pre.mermaid:not([data-processed]) { color: var(--haint); }
 
+/* A message's toolbar shows while the pointer is over the message, while
+   keyboard focus is inside it, and while a picker or menu it opened is
+   open. app.js marks <html> with data-pointer while a pointer is in use,
+   so the focus a click leaves in a message doesn't hold its toolbar open.
+   Without the script, focus always counts. */
+.message-tools { display: none; }
+li:hover > .message-tools,
+html:not([data-pointer]) li:focus-within > .message-tools,
+.message-tools:has([aria-expanded="true"]) { display: flex; }
+
 /* Pickers are popovers that app.js places next to what opened them. A
    display utility on them must not show them while they are closed. */
 #emoji-picker, #gif-picker, #message-menu, #schedule-picker { position: fixed; inset: auto; }

@@ -42,6 +42,7 @@ Press <kbd>Enter</kbd> to send and <kbd>Shift</kbd> <kbd>Enter</kbd> for a new l
 ## Reactions, emoji and GIFs
 
 - **React** to a message with any emoji. The picker shows your favourites first; choose them in your [profile](@/docs/using/themes-and-profiles.md).
+- A message's buttons (react, reply in a thread, and its menu) show while you point at it, or once you <kbd>Tab</kbd> into it.
 - **Custom emoji**: anyone allowed to can add the team's own, and use them in messages and reactions.
 - **GIFs** come from the team's own library, or from GIPHY or KLIPY if an admin [sets them up](@/docs/community/server/server-settings.md).
 

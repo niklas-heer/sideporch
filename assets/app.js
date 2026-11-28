@@ -198,6 +198,36 @@
     if (scroller) scroller.scrollTop = scroller.scrollHeight;
   }
 
+  // A message's toolbar shows under the pointer, and for keyboard focus
+  // inside the message. A click leaves focus behind too (on a reaction, a
+  // link, or the toolbar button a closed picker hands it back to), which
+  // must not keep the toolbar open: base.css reads this mark, set while a
+  // pointer is in use and cleared when Tab moves focus.
+  document.addEventListener("pointerdown", () => (document.documentElement.dataset.pointer = ""), true);
+  document.addEventListener(
+    "keydown",
+    (event) => {
+      if (event.key === "Tab") delete document.documentElement.dataset.pointer;
+    },
+    true,
+  );
+  // While a toolbar button's picker or menu is open, the button says so
+  // and its toolbar stays (base.css): closing hands focus back to the
+  // button, which has to be there to take it.
+  const openers = new Map();
+  function markOpener(popover, trigger) {
+    if (!openers.has(popover)) {
+      popover.addEventListener("toggle", (event) => {
+        if (event.newState !== "closed" || popover.matches(":popover-open")) return;
+        openers.get(popover)?.removeAttribute("aria-expanded");
+        openers.set(popover, null);
+      });
+    }
+    openers.get(popover)?.removeAttribute("aria-expanded");
+    openers.set(popover, trigger);
+    trigger.setAttribute("aria-expanded", "true");
+  }
+
   function nearEnd(scroller) {
     return !scroller || scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 120;
   }
@@ -1299,6 +1329,7 @@
       search.value = "";
       filter();
       scroll.scrollTop = 0;
+      markOpener(picker, trigger);
       picker.showPopover();
       loadCatalog().then(filter);
       search.focus();
@@ -1386,6 +1417,7 @@
         return button;
       }),
     );
+    markOpener(messageMenu, trigger);
     messageMenu.showPopover();
     const box = trigger.getBoundingClientRect();
     messageMenu.style.top = `${Math.max(8, Math.min(box.bottom + 4, innerHeight - messageMenu.offsetHeight - 8))}px`;

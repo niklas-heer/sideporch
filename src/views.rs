@@ -1266,7 +1266,8 @@ pub fn message_item(
                     }
                 }
             }
-            div class="absolute -top-3 right-5 hidden overflow-hidden rounded-lg border border-line bg-white text-muted shadow-sm group-hover:flex group-focus-within:flex dark:border-night-line dark:bg-night-2 dark:text-haint" {
+            // Shown by base.css on hover and for keyboard focus in the message.
+            div class="message-tools absolute -top-3 right-5 overflow-hidden rounded-lg border border-line bg-white text-muted shadow-sm dark:border-night-line dark:bg-night-2 dark:text-haint" {
                 a href={ "/c/" (message.channel_id) "/m/" (message.id) "/react" } data-react=(message.id)
                     aria-label="Add reaction" title="Add reaction" class="p-1.5 hover:bg-screen hover:text-ink dark:hover:bg-night" {
                     (icon(icons::SMILEY, "h-4 w-4"))
