@@ -672,7 +672,7 @@
           "p",
           `test-summary ${report.ok ? "is-ok" : "is-error"}`,
           report.ok
-            ? `✓ Ran ${report.called} ${report.called === 1 ? "handler" : "handlers"} in ${report.duration_ms.toFixed(1)} ms`
+            ? `✓ Ran ${report.called} ${report.called === 1 ? "handler" : "handlers"} in ${report.duration}`
             : "✗ The script failed",
         ),
       );

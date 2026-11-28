@@ -72,7 +72,7 @@ Choose what to simulate:
 | **A new channel** | its name | `channel_created` |
 | **Loading only** | nothing | nothing; checks the script loads and lists what it registers |
 
-The result shows, in order, what the script printed and what it would have done (`→ post in #general: …`), any error with its line, private answers, and the webhook response. It also says how many handlers ran and how many instructions and milliseconds the run took, which tells you how close it comes to the [limits](@/docs/integrations/automations/limits.md). *No handler matched this event* means the filter or pattern didn't match.
+The result shows, in order, what the script printed and what it would have done (`→ post in #general: …`), any error with its line, private answers, and the webhook response. It also says how many handlers ran, how long the run took (in microseconds, µs, when it's under a millisecond, as in **Recent runs**) and how many instructions it used, which tells you how close it comes to the [limits](@/docs/integrations/automations/limits.md). *No handler matched this event* means the filter or pattern didn't match.
 
 **Make real HTTP requests** is on by default, so a script that calls an API gets real answers. Turn it off to test without reaching the outside world; `sideporch.http` then raises *requests are switched off in this run*. Secrets are available in test runs, and their values are hidden in the output.
 

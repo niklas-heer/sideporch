@@ -653,6 +653,27 @@ pub struct TestReport {
     pub response: Option<WebhookResponse>,
     pub instructions: u32,
     pub duration_ms: f64,
+    /// The same, as people read it: see [`duration_text`].
+    pub duration: String,
+}
+
+/// How long a run took, as people read it: "38 µs" or "4.2 ms". Quick
+/// scripts finish in microseconds, which tenths of a millisecond would
+/// show as "0.0 ms".
+pub fn duration_text(duration: Duration) -> String {
+    let micros = duration.as_micros();
+    if micros == 0 {
+        "under 1 µs".to_owned()
+    } else if micros < 1_000 {
+        format!("{micros} µs")
+    } else {
+        let millis = micros.checked_div(1_000).unwrap_or_default();
+        let tenths = micros
+            .checked_rem(1_000)
+            .and_then(|rest| rest.checked_div(100))
+            .unwrap_or_default();
+        format!("{millis}.{tenths} ms")
+    }
 }
 
 /// The result of running a live automation.
@@ -750,6 +771,7 @@ pub fn test(name: &str, source: &str, context: TestContext, trigger: &TestTrigge
         response: None,
         instructions: 0,
         duration_ms: 0.0,
+        duration: String::new(),
     };
     if let Some(script) = &script {
         report.triggers = script.triggers();
@@ -768,6 +790,7 @@ pub fn test(name: &str, source: &str, context: TestContext, trigger: &TestTrigge
     report.responses = outcome.responses;
     report.instructions = outcome.instructions;
     report.duration_ms = outcome.duration.as_secs_f64() * 1000.0;
+    report.duration = duration_text(outcome.duration);
     report
 }
 
@@ -934,6 +957,18 @@ return M
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn durations_read_in_the_unit_that_fits() {
+        let shown = |micros| duration_text(Duration::from_micros(micros));
+        assert_eq!(duration_text(Duration::from_nanos(400)), "under 1 µs");
+        assert_eq!(shown(1), "1 µs");
+        assert_eq!(shown(38), "38 µs");
+        assert_eq!(shown(999), "999 µs");
+        assert_eq!(shown(1_000), "1.0 ms");
+        assert_eq!(shown(4_260), "4.2 ms");
+        assert_eq!(shown(2_300_000), "2300.0 ms");
+    }
 
     fn context(data: HashMap<String, String>) -> TestContext {
         TestContext {

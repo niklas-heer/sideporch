@@ -611,16 +611,9 @@ fn inline_code(text: &str) -> Markup {
 }
 
 fn duration(micros: i64) -> String {
-    if micros < 1_000 {
-        format!("{micros} µs")
-    } else {
-        let millis = micros.checked_div(1_000).unwrap_or_default();
-        let tenths = micros
-            .checked_rem(1_000)
-            .and_then(|rest| rest.checked_div(100))
-            .unwrap_or_default();
-        format!("{millis}.{tenths} ms")
-    }
+    crate::automations::duration_text(std::time::Duration::from_micros(
+        u64::try_from(micros).unwrap_or_default(),
+    ))
 }
 
 /// Where an import starts: a file to upload, or its text pasted.

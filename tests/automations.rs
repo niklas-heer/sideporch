@@ -58,6 +58,31 @@ fn unescape(html: &str) -> String {
 }
 
 #[tokio::test]
+async fn a_quick_test_run_says_how_long_it_took() {
+    let server = start().await;
+    let admin = admin(&server).await;
+    let report = json_ok(
+        &admin,
+        "/automations/test",
+        &json!({
+            "source": "sideporch.on_message(function(msg) print('heard', msg.text) end)",
+            "trigger": { "kind": "message", "text": "hi", "channel": "general" }
+        }),
+    )
+    .await;
+    assert_eq!(report["called"], 1, "{report}");
+    // A handler this short runs in microseconds; the editor shows the
+    // report's own wording, which never rounds that down to "0.0 ms".
+    let took = report["duration"].as_str().unwrap();
+    let (number, unit) = took.split_once(' ').unwrap();
+    assert!(
+        matches!(unit, "µs" | "ms") && number.parse::<f64>().unwrap() > 0.0,
+        "{took}"
+    );
+    assert!(report["duration_ms"].as_f64().unwrap() > 0.0);
+}
+
+#[tokio::test]
 async fn the_editor_lints_formats_and_test_runs_scripts() {
     let server = start().await;
     let admin = admin(&server).await;
