@@ -202,6 +202,21 @@
     return !scroller || scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 120;
   }
 
+  // A list that shows its end keeps showing it when something in it changes
+  // height in place: a poll gaining votes, an edit, a link preview, new
+  // reactions, a picture loading, or the composer below growing. Scrolling
+  // up lets go of the end, as it does for new messages.
+  function keepAtEnd(scroller) {
+    if (!scroller || !("ResizeObserver" in window)) return;
+    let atEnd = nearEnd(scroller);
+    scroller.addEventListener("scroll", () => (atEnd = nearEnd(scroller)), { passive: true });
+    const observer = new ResizeObserver(() => {
+      if (atEnd) scrollToEnd(scroller);
+    });
+    observer.observe(scroller);
+    for (const child of scroller.children) observer.observe(child);
+  }
+
   // The day a moment falls on here, as YYYY-MM-DD.
   function dayOf(ms) {
     const date = new Date(ms);
@@ -441,6 +456,11 @@
       // Saved is personal, and live updates are rendered for everyone.
       if (current.dataset.saved !== undefined) next.dataset.saved = "";
       if (current.closest("aside") && !current.closest("#replies")) next.querySelector("[data-reply-count]")?.remove();
+      // What the reader opened stays open, like a poll's "How the votes moved".
+      const fresh = next.querySelectorAll("details");
+      current.querySelectorAll("details").forEach((details, index) => {
+        if (details.open && fresh[index]) fresh[index].open = true;
+      });
       localizeTimes(next);
       markOwnReactions(next);
       drawDiagrams(next);
@@ -2248,8 +2268,11 @@
     };
     setTimeout(atMidnight, untilTomorrow());
   }
-  scrollToEnd(document.getElementById("scroller"));
-  scrollToEnd(document.getElementById("thread-scroller"));
+  for (const id of ["scroller", "thread-scroller"]) {
+    const scroller = document.getElementById(id);
+    scrollToEnd(scroller);
+    keepAtEnd(scroller);
+  }
   if (app) {
     connect();
     const composer = document.querySelector(app.dataset.thread ? "aside form[data-composer] textarea" : "form[data-composer] textarea");

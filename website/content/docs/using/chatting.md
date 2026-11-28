@@ -19,6 +19,8 @@ Messages arrive live. The sidebar marks channels with unread messages, and **som
 
 A line names the day where a new one starts: **Today**, **Yesterday**, or the date, in your own time zone, in channels and in threads.
 
+While you're at the end of a conversation, you stay there: new messages come into view, and so does whatever the last ones gain, like a poll's votes, an edit, a link's preview or reactions. Scroll up to read back and the list stays where you put it.
+
 ## Write messages
 
 Messages are Markdown, as on GitHub:
