@@ -15,7 +15,8 @@
 #
 # The accounts are created once, with SEED_IMAGE, and every run starts from
 # a copy of that data; SEED_IMAGE should be the oldest image under test, so
-# newer ones can migrate its database.
+# newer ones can migrate its database. Images before 0.7.1 need
+# SQLITE_TMPDIR to start, so the servers get it.
 #
 # Needs Docker (such as Colima) and the load generator built for Linux:
 #   docker run --rm -v "$PWD/tools/loadtest":/src -w /src rust:1-slim-bookworm \
@@ -79,7 +80,7 @@ if ! docker volume inspect "$SEED" >/dev/null 2>&1 || [ ! -f "$HERE/accounts.jso
   docker volume create "$SEED" >/dev/null
   docker run --rm -v "$SEED":/data alpine chown 10001:10001 /data
   docker rm -f "$SERVER" >/dev/null 2>&1 || true
-  docker run -d --name "$SERVER" --network "$NETWORK" -v "$SEED":/data "$SEED_IMAGE" >/dev/null
+  docker run -d --name "$SERVER" --network "$NETWORK" -e SQLITE_TMPDIR=/data -v "$SEED":/data "$SEED_IMAGE" >/dev/null
   wait_for_server
   load setup --url "http://$SERVER:8080" --users "$(last_level)" --channels 10 --concurrency 8 --out accounts.json
   docker stop "$SERVER" >/dev/null
@@ -96,7 +97,7 @@ for size in $SIZES; do
   docker volume rm -f "$DATA" >/dev/null 2>&1 || true
   docker volume create "$DATA" >/dev/null
   docker run --rm -v "$SEED":/from -v "$DATA":/to alpine cp -a /from/. /to/
-  docker run -d --name "$SERVER" --network "$NETWORK" --cpus "$cpus" --memory "$memory" -v "$DATA":/data "$IMAGE" >/dev/null
+  docker run -d --name "$SERVER" --network "$NETWORK" --cpus "$cpus" --memory "$memory" -e SQLITE_TMPDIR=/data -v "$DATA":/data "$IMAGE" >/dev/null
   wait_for_server
   for users in $LEVELS; do
     sample >"$RESULTS/.samples" &
