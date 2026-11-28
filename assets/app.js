@@ -12,6 +12,8 @@
   const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
   const fullFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "full", timeStyle: "short" });
   const dateTimeFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+  const dayFormat = new Intl.DateTimeFormat(undefined, { weekday: "long", month: "long", day: "numeric" });
+  const dayYearFormat = new Intl.DateTimeFormat(undefined, { weekday: "long", month: "long", day: "numeric", year: "numeric" });
 
   // Sign-up forms carry a proof-of-work challenge: find a nonce whose
   // SHA-256 of "challenge:nonce" starts with enough zero bits. A moment of
@@ -200,6 +202,58 @@
     return !scroller || scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 120;
   }
 
+  // The day a moment falls on here, as YYYY-MM-DD.
+  function dayOf(ms) {
+    const date = new Date(ms);
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+  }
+
+  // "Today", "Yesterday", or the date, with its year when that isn't this one.
+  function dayLabel(ms) {
+    const day = new Date(ms);
+    day.setHours(0, 0, 0, 0);
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    // Rounded, because a day with a clock change isn't 24 hours long.
+    const ago = Math.round((today - day) / 86400000);
+    if (ago === 0) return "Today";
+    if (ago === 1) return "Yesterday";
+    return (day.getFullYear() === today.getFullYear() ? dayFormat : dayYearFormat).format(day);
+  }
+
+  // Puts a divider above the first message of each day in a scroller's
+  // lists and removes the ones no longer needed. The server draws them in
+  // the time zone it last heard of; this uses the browser's, like the times
+  // next to messages, and runs again when messages come or go.
+  function markDays(scroller) {
+    const template = document.getElementById("day-divider");
+    if (!scroller || !template) return;
+    const unused = new Set(scroller.querySelectorAll("ol > li[data-day]"));
+    let previous = null;
+    for (const item of scroller.querySelectorAll("ol > li[data-message-id]")) {
+      const created = Number(item.dataset.created);
+      const day = dayOf(created);
+      if (day !== previous) {
+        let divider = item.previousElementSibling;
+        if (!divider?.matches("li[data-day]")) {
+          divider = template.content.firstElementChild.cloneNode(true);
+          item.before(divider);
+        }
+        unused.delete(divider);
+        divider.dataset.day = day;
+        const label = divider.querySelector("[data-day-label]");
+        const text = dayLabel(created);
+        if (label.textContent !== text) label.textContent = text;
+      }
+      previous = day;
+    }
+    for (const divider of unused) divider.remove();
+  }
+  function markAllDays() {
+    markDays(document.getElementById("scroller"));
+    markDays(document.getElementById("thread-scroller"));
+  }
+
   // A send's id, which the server keeps so a retried send is stored once.
   // Random hex, because crypto.randomUUID is missing on plain-http pages.
   function newSendId() {
@@ -224,14 +278,18 @@
     }
   }
 
-  // Groups consecutive messages by author, as the server does when it renders a list.
+  // Groups consecutive messages by author within a day, as the server does
+  // when it renders a list.
   function regroup(list) {
     let previous = null;
     for (const item of list.children) {
+      // Day dividers sit between the messages.
+      if (item.dataset.messageId === undefined) continue;
       const grouped =
         previous !== null &&
         previous.dataset.author === item.dataset.author &&
-        Number(item.dataset.created) - Number(previous.dataset.created) < GROUP_WINDOW_MS;
+        Number(item.dataset.created) - Number(previous.dataset.created) < GROUP_WINDOW_MS &&
+        dayOf(Number(item.dataset.created)) === dayOf(Number(previous.dataset.created));
       if (grouped) item.dataset.compact = "";
       else delete item.dataset.compact;
       previous = item;
@@ -251,12 +309,14 @@
     markOwnReactions(item);
     drawDiagrams(item);
     // New messages come last; a catch-up can add one older than a live one.
+    // Day dividers are skipped here and put right by markDays.
     let before = list.lastElementChild;
-    while (before && Number(before.dataset.messageId) > Number(item.dataset.messageId)) {
+    while (before && (before.dataset.messageId === undefined || Number(before.dataset.messageId) > Number(item.dataset.messageId))) {
       before = before.previousElementSibling;
     }
     if (before) before.after(item);
     else list.prepend(item);
+    markDays(scroller);
     regroup(list);
     if (follow) scrollToEnd(scroller);
   }
@@ -399,6 +459,8 @@
       if (next?.dataset.compact !== undefined && current.dataset.compact === undefined) delete next.dataset.compact;
       current.remove();
     }
+    // A day whose only message this was loses its divider.
+    markAllDays();
     if (event.parent_id !== null) updateReplyCount(event.parent_id, event.reply_count);
   }
 
@@ -2172,6 +2234,20 @@
   }
   document.querySelectorAll("form[data-composer]").forEach(setupComposer);
   document.querySelectorAll("form[data-composer]").forEach(setupDictation);
+  markAllDays();
+  for (const id of ["messages", "replies"]) {
+    const list = document.getElementById(id);
+    if (list) regroup(list);
+  }
+  // "Today" turns into "Yesterday" at midnight.
+  if (document.getElementById("day-divider")) {
+    const untilTomorrow = () => new Date().setHours(24, 0, 1, 0) - Date.now();
+    const atMidnight = () => {
+      markAllDays();
+      setTimeout(atMidnight, untilTomorrow());
+    };
+    setTimeout(atMidnight, untilTomorrow());
+  }
   scrollToEnd(document.getElementById("scroller"));
   scrollToEnd(document.getElementById("thread-scroller"));
   if (app) {

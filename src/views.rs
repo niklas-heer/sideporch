@@ -93,6 +93,47 @@ pub const ASSET_VERSION: &str = env!("SIDEPORCH_ASSET_VERSION");
 /// Consecutive messages from one author within this window share a header.
 const GROUP_WINDOW_MS: i64 = 5 * 60 * 1000;
 
+/// The viewer's calendar: which day a moment falls on in their time zone,
+/// and what today is there. Message lists show a divider where the day
+/// changes. app.js keeps the dividers in the browser's time zone, which is
+/// the one the times next to messages use.
+pub struct Days {
+    zone: jiff::tz::TimeZone,
+    today: jiff::civil::Date,
+}
+
+impl Days {
+    pub fn new(zone: jiff::tz::TimeZone, now: jiff::Timestamp) -> Self {
+        let today = now.to_zoned(zone.clone()).date();
+        Self { zone, today }
+    }
+
+    fn of(&self, at: i64) -> jiff::civil::Date {
+        jiff::Timestamp::from_millisecond(at)
+            .unwrap_or_default()
+            .to_zoned(self.zone.clone())
+            .date()
+    }
+
+    /// "Today", "Yesterday", or the date, with its year when that isn't
+    /// this one.
+    fn label(&self, day: jiff::civil::Date) -> String {
+        if day == self.today {
+            "Today".to_owned()
+        } else if self
+            .today
+            .yesterday()
+            .is_ok_and(|yesterday| yesterday == day)
+        {
+            "Yesterday".to_owned()
+        } else if day.year() == self.today.year() {
+            day.strftime("%A, %B %-d").to_string()
+        } else {
+            day.strftime("%A, %B %-d, %Y").to_string()
+        }
+    }
+}
+
 fn document(title: &str, body_class: &str, choice: &Choice, content: &Markup) -> Markup {
     html! {
         (DOCTYPE)
@@ -707,6 +748,8 @@ pub struct ChannelView<'a> {
     pub pins: i64,
     /// Minutes people can edit their messages for, if limited.
     pub edit_window: Option<i64>,
+    /// The viewer's days, for the dividers between them.
+    pub days: &'a Days,
 }
 
 pub fn channel_page(shell: &Shell<'_>, view: &ChannelView<'_>) -> Markup {
@@ -763,19 +806,7 @@ pub fn channel_page(shell: &Shell<'_>, view: &ChannelView<'_>) -> Markup {
                     }
                 }
             }
-            div id="scroller" class="flex-1 overflow-y-auto" {
-                @if let Some(before) = view.older {
-                    div class="flex justify-center pt-4" {
-                        a href={ "/c/" (channel.id) "?before=" (before) } class="btn-quiet text-sm" { "Show earlier messages" }
-                    }
-                }
-                @if view.messages.is_empty() {
-                    (empty_channel(channel))
-                }
-                ol id="messages" class="py-3" {
-                    (message_list(view.messages, view.render))
-                }
-            }
+            (channel_messages(view))
             @if channel.left {
                 form method="post" action={ "/c/" (channel.id) "/join" } class="mx-4 flex items-center gap-3 rounded-xl bg-screen px-4 py-2 text-sm dark:bg-night-2" {
                     span class="flex-1" { "You left #" (channel.name) ". Join it again to see it in your sidebar, or just write." }
@@ -810,6 +841,28 @@ pub fn channel_page(shell: &Shell<'_>, view: &ChannelView<'_>) -> Markup {
             (gif_picker(view.gifs))
         },
     )
+}
+
+/// A channel's messages, and the day divider app.js copies when a message
+/// that arrives starts a new day.
+fn channel_messages(view: &ChannelView<'_>) -> Markup {
+    let channel = view.channel;
+    html! {
+        div id="scroller" class="flex-1 overflow-y-auto" {
+            @if let Some(before) = view.older {
+                div class="flex justify-center pt-4" {
+                    a href={ "/c/" (channel.id) "?before=" (before) } class="btn-quiet text-sm" { "Show earlier messages" }
+                }
+            }
+            @if view.messages.is_empty() {
+                (empty_channel(channel))
+            }
+            ol id="messages" class="py-3" {
+                (message_list(view.messages, view.render, view.days, None))
+            }
+        }
+        template id="day-divider" { (day_divider("", "")) }
+    }
 }
 
 fn empty_channel(channel: &Channel) -> Markup {
@@ -877,6 +930,7 @@ fn thread_panel(
     dictation: bool,
 ) -> Markup {
     let render = view.render;
+    let root_day = view.days.of(root.created_at);
     html! {
         aside aria-label="Thread" class="flex min-w-0 flex-1 flex-col border-line lg:border-l lg:w-96 lg:flex-none xl:w-[28rem] dark:border-night-line" {
             header class="flex h-14 shrink-0 items-center gap-2 border-b border-line px-5 dark:border-night-line" {
@@ -892,12 +946,15 @@ fn thread_panel(
                 }
             }
             div id="thread-scroller" class="flex-1 overflow-y-auto py-3" {
-                ol { (message_item(root, false, false, render)) }
+                ol {
+                    (day_divider(&root_day.to_string(), &view.days.label(root_day)))
+                    (message_item(root, false, false, render))
+                }
                 div class="my-2 flex items-center gap-3 px-5 text-sm text-muted dark:text-haint" {
                     span id="thread-count" { (reply_label(root.reply_count)) }
                     span class="flex-1 border-t border-line dark:border-night-line" {}
                 }
-                ol id="replies" { (message_list(replies, render)) }
+                ol id="replies" { (message_list(replies, render, view.days, Some(root_day))) }
             }
             @if channel.may_write(true) {
                 (composer(&format!("/c/{}/messages", channel.id), Some(root.id), "Reply", grants, dictation))
@@ -1047,17 +1104,47 @@ fn poll_form(id: &str, channel_path: &str, parent: Option<i64>) -> Markup {
     }
 }
 
-fn message_list(messages: &[Message], render: &Render<'_>) -> Markup {
-    let grouped = std::iter::once(false).chain(messages.windows(2).map(|pair| match pair {
-        [previous, message] => {
-            author_key(&previous.author) == author_key(&message.author)
-                && message.created_at.saturating_sub(previous.created_at) < GROUP_WINDOW_MS
-        }
-        _ => false,
-    }));
+/// Messages in order, with a divider above the first of each day. `after`
+/// is the day of what comes just before the list, like a thread's first
+/// message before its replies.
+fn message_list(
+    messages: &[Message],
+    render: &Render<'_>,
+    days: &Days,
+    after: Option<jiff::civil::Date>,
+) -> Markup {
+    let mut rows = Vec::with_capacity(messages.len());
+    let mut previous: Option<&Message> = None;
+    let mut last_day = after;
+    for message in messages {
+        let day = days.of(message.created_at);
+        let new_day = last_day != Some(day);
+        let compact = !new_day
+            && previous.is_some_and(|previous| {
+                author_key(&previous.author) == author_key(&message.author)
+                    && message.created_at.saturating_sub(previous.created_at) < GROUP_WINDOW_MS
+            });
+        rows.push((message, new_day.then_some(day), compact));
+        previous = Some(message);
+        last_day = Some(day);
+    }
     html! {
-        @for (message, compact) in messages.iter().zip(grouped) {
+        @for (message, new_day, compact) in rows {
+            @if let Some(day) = new_day {
+                (day_divider(&day.to_string(), &days.label(day)))
+            }
             (message_item(message, compact, message.parent_id.is_none(), render))
+        }
+    }
+}
+
+/// The line between two days of messages, labelled with the day below it.
+fn day_divider(day: &str, label: &str) -> Markup {
+    html! {
+        li data-day=(day) class="flex items-center gap-3 px-5 py-2 text-xs font-semibold text-muted dark:text-haint" {
+            span class="flex-1 border-t border-line dark:border-night-line" {}
+            span data-day-label { (label) }
+            span class="flex-1 border-t border-line dark:border-night-line" {}
         }
     }
 }
@@ -1992,5 +2079,46 @@ fn timestamp_date(ms: i64) -> Markup {
     let when = jiff::Timestamp::from_millisecond(ms).unwrap_or_default();
     html! {
         time datetime=(when.to_string()) data-format="date" { (when.strftime("%Y-%m-%d").to_string()) }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use jiff::{civil::date, tz::TimeZone};
+
+    use super::Days;
+
+    fn days(zone: &str, now: &str) -> Days {
+        let zone = TimeZone::get(zone).expect("a known time zone");
+        Days::new(zone, now.parse().expect("a timestamp"))
+    }
+
+    #[test]
+    fn days_are_named_from_the_viewers_today() {
+        let days = days("UTC", "2026-11-28T09:00:00Z");
+        assert_eq!(days.label(date(2026, 11, 28)), "Today");
+        assert_eq!(days.label(date(2026, 11, 27)), "Yesterday");
+        assert_eq!(days.label(date(2026, 11, 5)), "Thursday, November 5");
+        assert_eq!(
+            days.label(date(2025, 12, 31)),
+            "Wednesday, December 31, 2025"
+        );
+
+        // Yesterday can be last year.
+        let new_year = self::days("UTC", "2026-01-01T00:30:00Z");
+        assert_eq!(new_year.label(date(2025, 12, 31)), "Yesterday");
+    }
+
+    #[test]
+    fn a_moment_falls_on_the_day_it_is_where_the_viewer_is() {
+        // 23:30 UTC on the 27th is already the 28th in Berlin and still
+        // the 27th in New York.
+        let at = "2026-11-27T23:30:00Z"
+            .parse::<jiff::Timestamp>()
+            .expect("a timestamp")
+            .as_millisecond();
+        let now = "2026-11-28T12:00:00Z";
+        assert_eq!(days("Europe/Berlin", now).of(at), date(2026, 11, 28));
+        assert_eq!(days("America/New_York", now).of(at), date(2026, 11, 27));
     }
 }

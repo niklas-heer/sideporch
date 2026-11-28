@@ -932,17 +932,27 @@ async fn render_channel(
                 Some((root, _)) => store::following_thread(conn, user_id, root.id)?,
                 None => false,
             };
+            let days = views::Days::new(
+                crate::later::zone(&store::user_timezone(conn, user_id)?),
+                jiff::Timestamp::now(),
+            );
             Ok((
                 channel,
                 messages,
                 older,
                 thread,
                 sidebar,
-                (ctx, favorites, gifs, saved, (pins, edit_window, following)),
+                (
+                    ctx,
+                    favorites,
+                    gifs,
+                    saved,
+                    (pins, edit_window, following, days),
+                ),
             ))
         })
         .await?;
-    let (ctx, favorites, gifs, saved, (pins, edit_window, following)) = ctx;
+    let (ctx, favorites, gifs, saved, (pins, edit_window, following, days)) = ctx;
     let shell = Shell {
         user,
         sidebar: &sidebar,
@@ -963,6 +973,7 @@ async fn render_channel(
             gifs: &gifs,
             pins,
             edit_window,
+            days: &days,
         },
     ))
 }

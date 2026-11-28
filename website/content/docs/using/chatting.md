@@ -17,6 +17,8 @@ Sideporch works the way people know from Slack: conversations happen in channels
 
 Messages arrive live. The sidebar marks channels with unread messages, and **someone is typing…** shows with moving dots under the box while someone writes; it clears as soon as they empty the box. When someone writes to you in a direct message, the dots show on that conversation in the sidebar too, wherever you are.
 
+A line names the day where a new one starts: **Today**, **Yesterday**, or the date, in your own time zone, in channels and in threads.
+
 ## Write messages
 
 Messages are Markdown, as on GitHub:

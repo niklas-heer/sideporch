@@ -584,3 +584,134 @@ async fn messages_are_github_flavored_markdown_with_diagrams() {
     assert_eq!(script.status(), StatusCode::OK);
     assert_eq!(script.headers()["content-encoding"], "gzip");
 }
+
+/// A message list as one line: `[label]` for a day divider, `m` for a
+/// message and `m.` for one that shares the header of the message above.
+fn outline(list: &str) -> String {
+    let mut parts = Vec::new();
+    let mut rest = list;
+    while let Some(at) = rest.find("<li ") {
+        rest = &rest[at..];
+        let tag = &rest[..rest.find('>').unwrap()];
+        if tag.contains("data-day=") {
+            parts.push(format!("[{}]", between(rest, "data-day-label>", "<")));
+        } else if tag.contains("data-message-id=") {
+            parts.push(
+                if tag.contains(" data-compact") {
+                    "m."
+                } else {
+                    "m"
+                }
+                .to_owned(),
+            );
+        }
+        rest = &rest[tag.len()..];
+    }
+    parts.join(" ")
+}
+
+/// The days the dividers in a message list stand for.
+fn divider_days(list: &str) -> Vec<&str> {
+    list.split(r#"data-day=""#)
+        .skip(1)
+        .map(|rest| rest.split('"').next().unwrap())
+        .collect()
+}
+
+#[tokio::test]
+async fn days_are_divided_in_the_viewers_time_zone() {
+    let server = start().await;
+    let admin = admin(&server).await;
+    let general = home_channel(&admin).await;
+    for body in [
+        "last week",
+        "late last night",
+        "at midnight",
+        "a moment later",
+    ] {
+        assert_eq!(
+            admin.send(general, body, None).await,
+            StatusCode::NO_CONTENT
+        );
+    }
+
+    // Kiritimati is 14 hours ahead of UTC, so its midnight is 10:00 UTC:
+    // one day for UTC, two for someone there.
+    let zone = jiff::tz::TimeZone::get("Pacific/Kiritimati").unwrap();
+    let today = jiff::Timestamp::now().to_zoned(zone.clone()).date();
+    let midnight = today
+        .at(0, 0, 0, 0)
+        .to_zoned(zone)
+        .unwrap()
+        .timestamp()
+        .as_millisecond();
+    let hour = 3_600_000;
+    {
+        let conn = rusqlite::Connection::open(server.data_dir().join("sideporch.db")).unwrap();
+        let ids: Vec<i64> = conn
+            .prepare("SELECT id FROM messages WHERE channel_id = ?1 ORDER BY id")
+            .unwrap()
+            .query_map([general], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        let times = [
+            midnight - 6 * 24 * hour - 12 * hour,
+            midnight - 60_000,
+            midnight,
+            midnight + 1,
+        ];
+        for (id, at) in ids.iter().zip(times) {
+            conn.execute(
+                "UPDATE messages SET created_at = ?1 WHERE id = ?2",
+                [at, *id],
+            )
+            .unwrap();
+        }
+    }
+    let path = format!("/c/{general}");
+    let list = |page: &str| between(page, r#"id="messages""#, "</ol>").to_owned();
+
+    // Until a browser reports its time zone, days are UTC's: the last
+    // three messages share a day and a header.
+    let page = admin.page(&path).await;
+    let utc = outline(&list(&page));
+    assert!(utc.ends_with("] m m. m."), "{utc}");
+    assert_eq!(divider_days(&list(&page)).len(), 2, "{utc}");
+    // app.js copies this when a message arriving live starts a new day.
+    assert!(page.contains(r#"<template id="day-divider">"#));
+
+    let mut live = admin.live().await;
+    live.send(&serde_json::json!({ "type": "timezone", "name": "Pacific/Kiritimati" }))
+        .await;
+    let page = admin
+        .wait_for(&path, &format!(r#"data-day="{today}""#))
+        .await;
+    let there = outline(&list(&page));
+    // Midnight starts a new day, and a new header, a minute after the
+    // same person's last message.
+    assert!(there.ends_with(" m [Yesterday] m [Today] m m."), "{there}");
+    assert!(!there.starts_with("[Today]") && !there.starts_with("[Yesterday]"));
+    let week_ago = today.checked_sub(jiff::Span::new().days(7)).unwrap();
+    let yesterday = today.yesterday().unwrap();
+    assert_eq!(
+        divider_days(&list(&page)),
+        [
+            week_ago.to_string(),
+            yesterday.to_string(),
+            today.to_string()
+        ]
+    );
+
+    // A thread says which day it began, and where its replies reach a new one.
+    let root = common::last_message_id(&page) - 2;
+    for body in ["a reply today", "and another"] {
+        assert_eq!(
+            admin.send(general, body, Some(root)).await,
+            StatusCode::NO_CONTENT
+        );
+    }
+    let page = admin.page(&format!("/c/{general}/t/{root}")).await;
+    let thread = between(&page, r#"aria-label="Thread""#, "</aside>");
+    assert_eq!(outline(thread), "[Yesterday] m [Today] m m.");
+}
