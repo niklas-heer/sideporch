@@ -306,7 +306,8 @@ impl Updates {
         }
     }
 
-    /// Why this server can't replace its own program, if it can't.
+    /// Why this server can't replace its own program, if it can't. Every
+    /// way of installing an update asks this first.
     pub fn cannot_install(&self) -> Option<String> {
         let Some(executable) = &self.executable else {
             return Some("Sideporch doesn't know where its program is.".to_owned());
@@ -316,10 +317,24 @@ impl Updates {
                 return Some("Homebrew installed Sideporch, so Homebrew updates it.".to_owned());
             }
             Method::Nix => return Some("Nix installed Sideporch, so Nix updates it.".to_owned()),
+            Method::Pacman => {
+                return Some("pacman installed Sideporch, so pacman updates it.".to_owned());
+            }
+            Method::System => return Some(system_directory_reason()),
             Method::Container => {
                 return Some("Sideporch runs in a container; a new image updates it.".to_owned());
             }
             Method::Archive => {}
+        }
+        // Whatever the detection above made of it, even for root.
+        if install::in_system_directory(executable) {
+            return Some(system_directory_reason());
+        }
+        if !self.allowed {
+            return Some(
+                "Update checks are turned off with SIDEPORCH_UPDATE_CHECK=false, so this server doesn't download releases."
+                    .to_owned(),
+            );
         }
         let Some(dir) = executable.parent() else {
             return Some("Sideporch doesn't know where its program is.".to_owned());
@@ -382,6 +397,26 @@ impl Updates {
             &format!("updates.hidden.{user_id}"),
             &format!("{latest} {} {until}", urgency.key()),
         )
+    }
+
+    /// The release to install without asking right now, if any.
+    fn due_install(&self, settings: Settings, quiet_hours: bool) -> Option<Version> {
+        if !(self.allowed() && settings.check) {
+            return None;
+        }
+        let status = self.status();
+        let latest = status.newer.first()?.version;
+        let security = status.newer.iter().any(|release| release.security);
+        let wanted = match settings.install {
+            AutoInstall::Off => false,
+            AutoInstall::Security => security,
+            AutoInstall::All => security || quiet_hours,
+        };
+        (wanted
+            && status.installed.is_none()
+            && status.install_error.is_none()
+            && self.cannot_install().is_none())
+        .then_some(latest)
     }
 
     /// Downloads `version`, checks it, and replaces the running program.
@@ -495,6 +530,11 @@ impl Updates {
     }
 }
 
+fn system_directory_reason() -> String {
+    "Sideporch runs from a system directory that a package manager looks after, so it doesn't replace itself."
+        .to_owned()
+}
+
 /// Runs the new program with `--version` and checks it's the one expected.
 async fn check_runs(program: &Path, version: Version) -> Result<(), String> {
     let output = tokio::time::timeout(
@@ -557,23 +597,61 @@ async fn tick(state: &AppState) -> AppResult<()> {
     if updates.allowed() && settings.check && due {
         drop(updates.check(state).await);
     }
-    let status = updates.status();
-    let Some(latest) = status.newer.first().map(|release| release.version) else {
-        return Ok(());
-    };
-    let security = status.newer.iter().any(|release| release.security);
     let quiet_hours = (3..5).contains(&jiff::Zoned::now().hour());
-    let wanted = match settings.install {
-        AutoInstall::Off => false,
-        AutoInstall::Security => security,
-        AutoInstall::All => security || quiet_hours,
-    };
-    if wanted
-        && status.installed.is_none()
-        && status.install_error.is_none()
-        && updates.cannot_install().is_none()
-    {
+    if let Some(latest) = updates.due_install(settings, quiet_hours) {
         drop(updates.install(latest).await);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A server that heard of a security release.
+    fn behind(allowed: bool, program: &Path) -> Updates {
+        let updates = Updates::new(Source::default(), allowed, Some(program.to_owned()), false)
+            .expect("inside a runtime");
+        let releases = release::parse_releases(
+            r####"[{"tag_name":"v999.0.0","published_at":"2026-10-01T09:00:00Z","body":"### Security\n\n- A fix\n","html_url":"https://example.invalid"}]"####,
+        )
+        .expect("a release list");
+        updates.with_status(|status| {
+            status.newer = release::newer_than(&releases, Version::current());
+        });
+        updates
+    }
+
+    #[tokio::test]
+    async fn installs_by_itself_only_where_it_may() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let own = dir.path().join("sideporch");
+        std::fs::write(&own, "program").expect("a program");
+        let security = Settings {
+            check: true,
+            install: AutoInstall::Security,
+        };
+        let due = |updates: &Updates, settings| updates.due_install(settings, false);
+
+        assert!(due(&behind(true, &own), security).is_some());
+        // Turned off by the operator, or by an admin.
+        assert!(due(&behind(false, &own), security).is_none());
+        let unchecked = Settings {
+            check: false,
+            ..security
+        };
+        assert!(due(&behind(true, &own), unchecked).is_none());
+        // A package manager's program is never replaced, even by root.
+        for program in ["/usr/bin/sideporch", "/bin/sideporch"] {
+            let updates = behind(true, Path::new(program));
+            assert!(updates.cannot_install().is_some(), "{program}");
+            assert!(due(&updates, security).is_none(), "{program}");
+            let refused = Arc::new(updates).install(Version::current()).await;
+            assert!(refused.is_err(), "{program}");
+        }
+        let refused = Arc::new(behind(false, &own))
+            .install(Version::current())
+            .await;
+        assert!(refused.is_err_and(|reason| reason.contains("SIDEPORCH_UPDATE_CHECK")));
+    }
 }

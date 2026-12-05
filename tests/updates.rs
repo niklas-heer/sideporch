@@ -208,6 +208,42 @@ async fn nothing_is_installed_unless_the_signature_matches() {
     assert_eq!(std::fs::read_dir(install_dir.path()).unwrap().count(), 1);
 }
 
+/// A packaged program belongs to its package manager. The tests may run as
+/// root in a container, where nothing but this policy protects it.
+#[tokio::test]
+async fn a_program_in_a_system_directory_is_never_replaced() {
+    let (github, key) = fake_github(NEW_PROGRAM, false).await;
+    let program = std::path::Path::new("/usr/bin/sideporch");
+    let before = std::fs::read(program).ok();
+    let server = start_with(|config| {
+        config.update_check = true;
+        config.update_source = Some((
+            Source {
+                api: format!("{github}/repos/sideporch"),
+                downloads: format!("{github}/download"),
+                public_key: key,
+                local: true,
+            },
+            program.to_owned(),
+        ));
+    })
+    .await;
+    let ada = admin(&server).await;
+    ada.post("/admin/updates/check", &[]).await;
+    let page = ada.page("/admin/updates").await;
+    assert!(page.contains("0.99.0"), "{page}");
+    assert!(!page.contains("Update now"), "{page}");
+    assert!(!page.contains("sudo sideporch update"), "{page}");
+    // The form can still be sent by hand.
+    ada.post("/admin/updates/install", &[]).await;
+    assert_eq!(std::fs::read(program).ok(), before);
+    assert!(
+        !ada.page("/admin/updates")
+            .await
+            .contains("Restart Sideporch to use it")
+    );
+}
+
 #[tokio::test]
 async fn admins_choose_whether_to_check_and_what_installs_by_itself() {
     let (server, _install_dir) = server_with_fake_github(false).await;

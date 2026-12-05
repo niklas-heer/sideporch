@@ -35,7 +35,13 @@ To keep Sideporch from contacting GitHub at all, for example on a server without
 | Homebrew | `brew upgrade sideporch`, then `brew services restart sideporch`. |
 | NixOS | Update the flake input (`nix flake update sideporch`) and rebuild. |
 
-Admin → Updates shows the right way for your server, except for the pacman package. Sideporch doesn't detect that package yet and suggests `sudo sideporch update`. Don't run it there, because pacman manages the program file.
+Admin → Updates shows the right way for your server.
+
+Sideporch never replaces a program that pacman installed, or any program in `/usr/bin` or `/bin`, even when it runs as root: those files belong to the system's package manager. Update the package, then restart Sideporch, for example with `sudo systemctl restart sideporch`.
+
+{% <note kind="warning"> %}
+Releases up to 0.7.1 don't detect the pacman package and suggest `sudo sideporch update`. Don't run it there.
+{% </note> %}
 
 Read the release notes first: anything you need to do before upgrading is listed there.
 
@@ -80,7 +86,7 @@ ReadWritePaths=/opt/sideporch
 A server that may replace its own program is simpler to keep current, but whoever takes over the Sideporch process could replace it too. Updates themselves are only installed when their signature holds. If you'd rather keep the program read-only, keep the setup above and run `sudo sideporch update` when reminded.
 {% </note> %}
 
-Homebrew, Nix and container installs update the way they were installed; Sideporch shows how under Admin → Updates.
+Homebrew, Nix, pacman and container installs update the way they were installed; Sideporch shows how under Admin → Updates. With `--update-check false`, the server neither installs by itself nor from Admin → Updates.
 
 ## What happens on start
 

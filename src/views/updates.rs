@@ -23,6 +23,8 @@ const fn method_label(method: Method) -> &'static str {
         Method::Archive => "installed from a release archive",
         Method::Homebrew => "installed with Homebrew",
         Method::Nix => "installed with Nix",
+        Method::Pacman => "installed with pacman",
+        Method::System => "installed in a system directory",
         Method::Container => "running in a container",
     }
 }

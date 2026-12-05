@@ -2,6 +2,12 @@
 
 use std::path::Path;
 
+/// Where pacman records what each installed package owns.
+const PACMAN_DB: &str = "/var/lib/pacman/local";
+
+/// Directories whose programs belong to the system's package manager.
+const SYSTEM_DIRS: [&str; 2] = ["/usr/bin", "/bin"];
+
 /// How Sideporch was installed, which decides how it updates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Method {
@@ -11,6 +17,10 @@ pub enum Method {
     Homebrew,
     /// A read-only Nix store path.
     Nix,
+    /// A pacman package, as on Arch Linux and Omarchy.
+    Pacman,
+    /// A system directory, which another package manager looks after.
+    System,
     /// A container image; a new image replaces it.
     Container,
 }
@@ -19,13 +29,21 @@ impl Method {
     /// Tells from where the program lives and whether it runs in a container.
     #[must_use]
     pub fn detect(executable: &Path, in_container: bool) -> Self {
+        Self::detect_with(executable, in_container, Path::new(PACMAN_DB))
+    }
+
+    fn detect_with(executable: &Path, in_container: bool, pacman_db: &Path) -> Self {
         let path = executable.to_string_lossy();
         if path.starts_with("/nix/store/") {
             Self::Nix
         } else if path.contains("/Cellar/") || path.contains("/linuxbrew/") {
             Self::Homebrew
+        } else if pacman_owns(pacman_db, executable) {
+            Self::Pacman
         } else if in_container {
             Self::Container
+        } else if in_system_directory(executable) {
+            Self::System
         } else {
             Self::Archive
         }
@@ -42,11 +60,47 @@ impl Method {
                 "Run `brew upgrade sideporch`, then `brew services restart sideporch`."
             }
             Self::Nix => "Update the flake input (`nix flake update sideporch`) and rebuild.",
+            Self::Pacman => {
+                "Run `omarchy update` on Omarchy or `sudo pacman -Syu` on Arch Linux, then restart Sideporch (`sudo systemctl restart sideporch` if it runs as a service)."
+            }
+            Self::System => {
+                "Update it with the package manager that installed it, then restart Sideporch."
+            }
             Self::Container => {
                 "Pull the new image (`docker pull ghcr.io/niklas-heer/sideporch`) and recreate the container."
             }
         }
     }
+}
+
+/// Whether `executable` is `/usr/bin/sideporch` and an installed pacman
+/// package lists that file. Reads pacman's database instead of running it.
+fn pacman_owns(database: &Path, executable: &Path) -> bool {
+    const PROGRAM: &str = "usr/bin/sideporch";
+    if executable.strip_prefix("/") != Ok(Path::new(PROGRAM)) {
+        return false;
+    }
+    std::fs::read_dir(database).is_ok_and(|packages| {
+        packages
+            .flatten()
+            .filter(|package| {
+                package
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("sideporch-")
+            })
+            .any(|package| {
+                std::fs::read_to_string(package.path().join("files"))
+                    .is_ok_and(|files| files.lines().any(|line| line == PROGRAM))
+            })
+    })
+}
+
+/// Whether `executable` lives where only a package manager should write.
+/// Sideporch never replaces such a program, even when it runs as root.
+#[must_use]
+pub fn in_system_directory(executable: &Path) -> bool {
+    SYSTEM_DIRS.iter().any(|dir| executable.starts_with(dir))
 }
 
 /// The release archive for `target`, as the release names it.
@@ -165,6 +219,50 @@ mod tests {
             Method::detect(Path::new("/sideporch"), true),
             Method::Container
         );
+    }
+
+    #[test]
+    fn tells_pacman_packages_and_system_directories_apart() {
+        let database = tempfile::tempdir().unwrap();
+        let program = Path::new("/usr/bin/sideporch");
+        // A neighbouring package whose name merely starts the same way.
+        for (package, files) in [
+            (
+                "bubblewrap-0.13.1-1",
+                "%FILES%\nusr/\nusr/bin/\nusr/bin/bwrap\n",
+            ),
+            (
+                "sideporch-themes-1.0-1",
+                "%FILES%\nusr/\nusr/share/sideporch-themes/\n",
+            ),
+        ] {
+            let dir = database.path().join(package);
+            std::fs::create_dir(&dir).unwrap();
+            std::fs::write(dir.join("files"), files).unwrap();
+        }
+        let detect =
+            |program: &Path, container| Method::detect_with(program, container, database.path());
+        assert_eq!(detect(program, false), Method::System);
+        assert_eq!(detect(program, true), Method::Container);
+
+        let dir = database.path().join("sideporch-0.7.1-1");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(
+            dir.join("files"),
+            "%FILES%\nusr/\nusr/bin/\nusr/bin/sideporch\n\n%BACKUP%\n",
+        )
+        .unwrap();
+        assert_eq!(detect(program, false), Method::Pacman);
+        assert_eq!(detect(program, true), Method::Pacman);
+        // A copy elsewhere isn't the package's file.
+        assert_eq!(
+            detect(Path::new("/usr/local/bin/sideporch"), false),
+            Method::Archive
+        );
+        assert_eq!(detect(Path::new("/bin/sideporch"), false), Method::System);
+        assert!(Method::Pacman.advice().contains("sudo pacman -Syu"));
+        assert!(Method::Pacman.advice().contains("omarchy update"));
+        assert!(!Method::Pacman.advice().contains("sideporch update"));
     }
 
     #[test]

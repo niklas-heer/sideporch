@@ -102,8 +102,8 @@ enum Command {
     /// signed with Sideporch's release key and that the download matches
     /// them, and replaces this program. The one that ran before is kept
     /// next to it as `sideporch.previous`. Restart Sideporch afterwards.
-    /// Homebrew, Nix and container installs update the way they were
-    /// installed instead.
+    /// Homebrew, Nix, pacman and container installs, and programs in
+    /// `/usr/bin` or `/bin`, update the way they were installed instead.
     Update {
         /// Only say whether a newer release exists.
         #[arg(long)]
