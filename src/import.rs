@@ -106,7 +106,8 @@ impl<R: Read + Seek> Export<R> {
             .map_err(|_| AppError::bad_request("That isn't a ZIP file."))?;
         let users = zip
             .file_names()
-            .filter(|name| *name == "users.json" || name.ends_with("/users.json"))
+            .filter_map(Result::ok)
+            .filter(|name| name == "users.json" || name.ends_with("/users.json"))
             .min_by_key(|name| name.len())
             .ok_or_else(|| {
                 AppError::bad_request("There's no users.json in it. Is it a Slack export?")
@@ -135,14 +136,15 @@ impl<R: Read + Seek> Export<R> {
         let mut days: Vec<String> = self
             .zip
             .file_names()
-            .filter_map(|name| name.strip_prefix(&prefix))
-            .filter(|rest| {
-                !rest.contains('/')
+            .filter_map(Result::ok)
+            .filter_map(|name| {
+                let rest = name.strip_prefix(&prefix)?;
+                let day = !rest.contains('/')
                     && std::path::Path::new(rest)
                         .extension()
-                        .is_some_and(|extension| extension.eq_ignore_ascii_case("json"))
+                        .is_some_and(|extension| extension.eq_ignore_ascii_case("json"));
+                day.then(|| format!("{folder}/{rest}"))
             })
-            .map(|rest| format!("{folder}/{rest}"))
             .collect();
         days.sort();
         days

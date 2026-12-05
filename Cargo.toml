@@ -50,7 +50,7 @@ tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 tract-onnx = "0.23.8"
 web-push-native = "0.5.0"
 whatlang = "0.18.0"
-zip = { version = "8.6.0", default-features = false, features = ["deflate-flate2"] }
+zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2"] }
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1.1.5", default-features = false, features = ["std", "fs", "process"] }
