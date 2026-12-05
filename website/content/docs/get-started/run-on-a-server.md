@@ -48,6 +48,8 @@ journalctl -u sideporch -f    # its log
 
 Sideporch listens on `127.0.0.1:8080`, so only the server itself reaches it until you [add HTTPS](#put-it-behind-https).
 
+When it is stopped or restarted, requests in progress get 8 seconds to finish; then Sideporch exits even if an upload is still stalled. Pressing Ctrl+C a second time in a terminal stops it at once.
+
 ## Create the admin account
 
 While no account exists, the first visitor creates the admin account. On a server others can reach before you set it up, lock setup in one of two ways:

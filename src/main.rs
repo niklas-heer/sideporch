@@ -1,8 +1,16 @@
-use std::{io::IsTerminal as _, net::SocketAddr, path::PathBuf, process::ExitCode};
+use std::{
+    future::IntoFuture as _, io::IsTerminal as _, net::SocketAddr, path::PathBuf,
+    process::ExitCode, time::Duration,
+};
 
 use clap::{Parser, Subcommand};
 use sideporch::{Config, Sideporch};
+use tokio::sync::watch;
 use tracing_subscriber::EnvFilter;
+
+/// How long requests in progress get to finish once Sideporch is asked to
+/// stop. Short enough that Docker, which waits ten seconds, needn't kill it.
+const GRACE: Duration = Duration::from_secs(8);
 
 /// A small, self-hosted team chat.
 #[derive(Parser)]
@@ -114,8 +122,7 @@ enum Command {
     },
 }
 
-#[tokio::main]
-async fn main() -> ExitCode {
+fn main() -> ExitCode {
     // The database, backups and keys are for Sideporch's user only.
     sideporch::restrict_new_files();
     tracing_subscriber::fmt()
@@ -124,6 +131,23 @@ async fn main() -> ExitCode {
         )
         .init();
     let args = Args::parse();
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            tracing::error!("could not start: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let code = runtime.block_on(command(args));
+    // Work still running in the background must not hold up the exit.
+    runtime.shutdown_timeout(Duration::from_secs(1));
+    code
+}
+
+async fn command(args: Args) -> ExitCode {
     match &args.command {
         Some(Command::SetupLink) => return print_setup_link(&args.data),
         Some(Command::ResetLink {
@@ -167,6 +191,30 @@ async fn main() -> ExitCode {
 }
 
 async fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
+    // Before anything listens, so no stop request goes unnoticed.
+    let stopping = stop_requests()?;
+    let (app, listener) = tokio::select! {
+        biased;
+        () = asked_to_stop(stopping.clone()) => return Ok(()),
+        started = start(args) => started?,
+    };
+    let serving = axum::serve(listener, app.service())
+        .with_graceful_shutdown(asked_to_stop(stopping.clone()))
+        .into_future();
+    tokio::select! {
+        served = serving => served?,
+        () = async {
+            asked_to_stop(stopping).await;
+            tokio::time::sleep(GRACE).await;
+        } => tracing::warn!("some requests didn't finish in time; stopping anyway"),
+    }
+    Ok(())
+}
+
+/// Opens the data directory and starts listening.
+async fn start(
+    args: Args,
+) -> Result<(Sideporch, tokio::net::TcpListener), Box<dyn std::error::Error>> {
     let app = Sideporch::open(Config {
         data_dir: args.data.clone(),
         public_url: args.public_url,
@@ -211,10 +259,7 @@ async fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
             );
         }
     }
-    axum::serve(listener, app.service())
-        .with_graceful_shutdown(shutdown())
-        .await?;
-    Ok(())
+    Ok((app, listener))
 }
 
 /// `sideporch update`: checks for a newer release and installs it.
@@ -346,22 +391,57 @@ fn print_setup_link(data: &std::path::Path) -> ExitCode {
     }
 }
 
-async fn shutdown() {
-    let interrupt = tokio::signal::ctrl_c();
-    #[cfg(unix)]
-    {
-        let terminate = async {
-            if let Ok(mut signal) =
-                tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-            {
-                signal.recv().await;
+/// Watches for requests to stop, from now on. The first one turns the
+/// returned value true; a second one ends the process at once.
+#[cfg(unix)]
+fn stop_requests() -> std::io::Result<watch::Receiver<bool>> {
+    use tokio::signal::unix::{SignalKind, signal};
+
+    let (interrupt, terminate) = (SignalKind::interrupt(), SignalKind::terminate());
+    let mut interrupts = signal(interrupt)?;
+    let mut terminations = signal(terminate)?;
+    let (stop, stopping) = watch::channel(false);
+    tokio::spawn(async move {
+        loop {
+            let received = tokio::select! {
+                Some(()) = interrupts.recv() => interrupt,
+                Some(()) = terminations.recv() => terminate,
+                else => return,
+            };
+            if stop.send_replace(true) {
+                exit_now(received.as_raw_value().saturating_add(128));
             }
-        };
-        tokio::select! {
-            _ = interrupt => {}
-            () = terminate => {}
+            tracing::info!("stopping; ask again to stop at once");
         }
+    });
+    Ok(stopping)
+}
+
+#[cfg(not(unix))]
+fn stop_requests() -> std::io::Result<watch::Receiver<bool>> {
+    let (stop, stopping) = watch::channel(false);
+    tokio::spawn(async move {
+        while tokio::signal::ctrl_c().await.is_ok() {
+            if stop.send_replace(true) {
+                exit_now(130);
+            }
+            tracing::info!("stopping; ask again to stop at once");
+        }
+    });
+    Ok(stopping)
+}
+
+/// Resolves once [`stop_requests`] has seen a request.
+async fn asked_to_stop(mut stopping: watch::Receiver<bool>) {
+    if stopping.wait_for(|stop| *stop).await.is_err() {
+        std::future::pending::<()>().await;
     }
-    #[cfg(not(unix))]
-    drop(interrupt.await);
+}
+
+#[expect(
+    clippy::exit,
+    reason = "a second request to stop must not wait for anything"
+)]
+fn exit_now(code: i32) -> ! {
+    std::process::exit(code)
 }

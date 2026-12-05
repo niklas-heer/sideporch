@@ -13,12 +13,13 @@
 )]
 
 use std::{
-    io::{BufRead as _, BufReader},
+    io::{BufRead as _, BufReader, Read as _, Write as _},
+    net::TcpStream,
     os::unix::fs::{PermissionsExt as _, symlink},
     path::Path,
-    process::{Child, Command, Stdio},
+    process::{Child, Command, ExitStatus, Stdio},
     sync::mpsc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 fn sideporch(data: &Path) -> Command {
@@ -66,6 +67,47 @@ impl Running {
             .recv_timeout(Duration::from_mins(1))
             .expect("the server to start");
         running
+    }
+}
+
+impl Running {
+    fn signal(&self, name: &str) {
+        let sent = Command::new("kill")
+            .args(["-s", name, &self.child.id().to_string()])
+            .status()
+            .unwrap();
+        assert!(sent.success());
+    }
+
+    fn exit_within(&mut self, limit: Duration) -> Option<ExitStatus> {
+        let deadline = Instant::now() + limit;
+        loop {
+            let status = self.child.try_wait().unwrap();
+            if status.is_some() || Instant::now() > deadline {
+                return status;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Starts sending a form and stops partway, leaving the server waiting.
+    fn stalled_upload(&self) -> TcpStream {
+        let mut stream = TcpStream::connect(&self.address).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(30)))
+            .unwrap();
+        write!(
+            stream,
+            "POST /login HTTP/1.1\r\nHost: {}\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 1000\r\nExpect: 100-continue\r\n\r\n",
+            self.address
+        )
+        .unwrap();
+        // The server says to go on once it waits for the body.
+        let mut answer = [0_u8; 25];
+        stream.read_exact(&mut answer).unwrap();
+        assert!(answer.starts_with(b"HTTP/1.1 100 Continue"));
+        stream.write_all(b"username=ada").unwrap();
+        stream
     }
 }
 
@@ -134,4 +176,30 @@ fn other_users_cannot_read_the_data_directory() {
     // Files that aren't Sideporch's stay as they were.
     assert_eq!(mode(&notes), 0o644);
     assert_eq!(mode(&theirs), 0o644);
+}
+
+#[test]
+fn a_stalled_upload_cannot_keep_the_server_running() {
+    let root = tempfile::tempdir().unwrap();
+    let mut server = Running::start(root.path());
+    let _upload = server.stalled_upload();
+    server.signal("TERM");
+    // Requests in progress get a moment to finish.
+    assert!(server.exit_within(Duration::from_secs(2)).is_none());
+    let status = server.exit_within(Duration::from_secs(30)).unwrap();
+    assert!(status.success(), "{status}");
+}
+
+#[test]
+fn a_second_signal_stops_at_once() {
+    let root = tempfile::tempdir().unwrap();
+    let mut server = Running::start(root.path());
+    let _upload = server.stalled_upload();
+    server.signal("INT");
+    assert!(server.exit_within(Duration::from_secs(1)).is_none());
+    let asked_again = Instant::now();
+    server.signal("TERM");
+    let status = server.exit_within(Duration::from_secs(5)).unwrap();
+    assert_eq!(status.code(), Some(143), "{status}");
+    assert!(asked_again.elapsed() < Duration::from_secs(5));
 }
