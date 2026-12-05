@@ -193,6 +193,8 @@ async fn command(args: Args) -> ExitCode {
 async fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     // Before anything listens, so no stop request goes unnoticed.
     let stopping = stop_requests()?;
+    // Held until the server stops.
+    let _lock = sideporch::lock_data_dir(&args.data)?;
     let (app, listener) = tokio::select! {
         biased;
         () = asked_to_stop(stopping.clone()) => return Ok(()),

@@ -61,7 +61,11 @@ use axum::Router;
 use sha2::{Digest, Sha256};
 
 use crate::{ai::Ai, automations::Automations, db::Db, push::Push, realtime::Hub, secrets::Vault};
-pub use crate::{backup::restore, data_dir::restrict_new_files, error::AppError as Error};
+pub use crate::{
+    backup::restore,
+    data_dir::{DataDirLock, lock_data_dir, restrict_new_files},
+    error::AppError as Error,
+};
 
 /// Where Sideporch keeps its data and how people reach it.
 #[derive(Debug, Clone)]

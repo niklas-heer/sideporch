@@ -50,6 +50,8 @@ Sideporch listens on `127.0.0.1:8080`, so only the server itself reaches it unti
 
 When it is stopped or restarted, requests in progress get 8 seconds to finish; then Sideporch exits even if an upload is still stalled. Pressing Ctrl+C a second time in a terminal stops it at once.
 
+Only one server can use a data directory. A second one exits with an error that names the directory, while commands such as `sideporch setup-link` and `sideporch reset-link` work beside the running server.
+
 ## Create the admin account
 
 While no account exists, the first visitor creates the admin account. On a server others can reach before you set it up, lock setup in one of two ways:

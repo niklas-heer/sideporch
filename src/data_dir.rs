@@ -2,10 +2,13 @@
 //! `secret.key`, so only the user Sideporch runs as may read it.
 
 use std::{
-    fs::{DirBuilder, File, OpenOptions},
+    fs::{DirBuilder, File, OpenOptions, TryLockError},
     io::ErrorKind,
     path::{Path, PathBuf},
 };
+
+/// The file a running server keeps locked.
+const LOCK_FILE: &str = "server.lock";
 
 /// Keeps every file and directory this process creates from other users.
 /// For the `sideporch` command, which calls it before doing anything else.
@@ -83,6 +86,56 @@ pub fn prepare(data_dir: &Path) -> std::io::Result<()> {
         });
     }
     Ok(())
+}
+
+/// Held by the one server using a data directory, until dropped.
+#[derive(Debug)]
+pub struct DataDirLock {
+    _file: Option<File>,
+}
+
+/// Claims `data_dir` for a server, creating it if needed. Two servers on one
+/// directory would each run its schedules and miss each other's messages.
+/// Other commands, such as `setup-link`, don't claim it.
+///
+/// # Errors
+///
+/// Fails if another server holds the directory, or the lock file can't be
+/// opened.
+pub fn lock_data_dir(data_dir: &Path) -> Result<DataDirLock, String> {
+    let failed = |error: std::io::Error| {
+        format!(
+            "could not lock the data directory {}: {error}",
+            data_dir.display()
+        )
+    };
+    create(data_dir).map_err(failed)?;
+    let mut options = OpenOptions::new();
+    options.write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options
+            .mode(0o600)
+            .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits().cast_signed());
+    }
+    let file = options.open(data_dir.join(LOCK_FILE)).map_err(failed)?;
+    match file.try_lock() {
+        Ok(()) => Ok(DataDirLock { _file: Some(file) }),
+        Err(TryLockError::WouldBlock) => Err(format!(
+            "another Sideporch server is already using the data directory {}. Stop it first, or give this server a --data directory of its own.",
+            data_dir.display()
+        )),
+        // Some network file systems can't lock; they worked before.
+        Err(TryLockError::Error(error)) => {
+            tracing::warn!(
+                %error,
+                data = %data_dir.display(),
+                "this file system can't lock files; make sure only one server uses the data directory"
+            );
+            Ok(DataDirLock { _file: None })
+        }
+    }
 }
 
 /// Takes other users' access away from the backups in `dir`, which may be

@@ -203,3 +203,28 @@ fn a_second_signal_stops_at_once() {
     assert_eq!(status.code(), Some(143), "{status}");
     assert!(asked_again.elapsed() < Duration::from_secs(5));
 }
+
+#[test]
+fn only_one_server_uses_a_data_directory() {
+    let root = tempfile::tempdir().unwrap();
+    let data = root.path().join("data");
+    let mut first = Running::start(&data);
+
+    let second = sideporch(&data).output().unwrap();
+    assert!(!second.status.success());
+    let log = String::from_utf8_lossy(&second.stdout);
+    assert!(log.contains("another Sideporch server"), "{log}");
+    assert!(log.contains(&data.display().to_string()), "{log}");
+    assert!(!log.contains("listening on"), "{log}");
+
+    // Other commands work beside the server.
+    let link = sideporch(&data).arg("setup-link").output().unwrap();
+    assert!(link.status.success());
+    assert!(String::from_utf8_lossy(&link.stdout).contains("/setup"));
+
+    // The directory is free again once the server has stopped, however
+    // it stopped.
+    first.child.kill().unwrap();
+    first.child.wait().unwrap();
+    let _next = Running::start(&data);
+}
