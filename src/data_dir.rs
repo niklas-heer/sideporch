@@ -190,7 +190,7 @@ mod permissions {
         let others = Mode::RWXG | Mode::RWXO;
         if path.is_symlink() {
             let open = std::fs::metadata(path)
-                .is_ok_and(|target| target.permissions().mode() & others.bits() != 0);
+                .is_ok_and(|target| target.permissions().mode() & 0o077 != 0);
             if open {
                 tracing::warn!(
                     path = %path.display(),
