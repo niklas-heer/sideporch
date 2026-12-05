@@ -54,6 +54,21 @@ On a server, use the install script. It picks the build for your system, checks 
 curl -fsSL https://raw.githubusercontent.com/niklas-heer/sideporch/main/install.sh | sh
 ```
 
+On Arch Linux or [Omarchy](https://omarchy.org), set up the signed `[nheer]` pacman repository once. The script asks for `sudo`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/niklas-heer/arch-repo/main/scripts/install-repo.sh | bash
+```
+
+Then install the package:
+
+```sh
+omarchy pkg add sideporch    # Omarchy
+sudo pacman -S sideporch     # Arch Linux
+```
+
+The packages and the repository database are GPG-signed (`x86_64`). See [niklas-heer/arch-repo](https://github.com/niklas-heer/arch-repo) for manual setup and key fingerprint verification.
+
 Docker, Homebrew, Nix and NixOS work too. The documentation walks through [installing](https://sideporch.app/docs/get-started/install/), [running it on a server](https://sideporch.app/docs/get-started/run-on-a-server/) with systemd and HTTPS, and [updating](https://sideporch.app/docs/get-started/update/).
 
 ## Features

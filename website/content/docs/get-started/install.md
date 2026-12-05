@@ -1,6 +1,6 @@
 +++
 title = "Install"
-description = "Install Sideporch on a server with the install script, or with Docker, Homebrew or Nix."
+description = "Install Sideporch on a server with the install script, or with Docker, pacman, Homebrew or Nix."
 weight = 3
 +++
 
@@ -81,6 +81,25 @@ volumes:
 Images are tagged `latest`, each version (`0.4.0`) and each minor version (`0.4`), and `main` for the newest development build. Both x86-64 and ARM64 are published. The image has no shell; run commands with `docker exec sideporch /sideporch …`.
 
 Images before 0.7.1 stop right away with `disk I/O error` on a new volume: they have no `/tmp`, so the database has nowhere for its temporary files. To run one of those, add `-e SQLITE_TMPDIR=/data` to `docker run`, or `SQLITE_TMPDIR: /data` under `environment:` in Compose. From 0.7.1 on, Sideporch keeps those files in its data directory by itself when the system has no writable temporary directory.
+
+## Arch Linux and Omarchy
+
+Set up the signed `[nheer]` pacman repository once. The script asks for `sudo`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/niklas-heer/arch-repo/main/scripts/install-repo.sh | bash
+```
+
+Then install the package:
+
+```sh
+omarchy pkg add sideporch    # Omarchy
+sudo pacman -S sideporch     # Arch Linux
+```
+
+The packages and the repository database are GPG-signed (`x86_64`). See [niklas-heer/arch-repo](https://github.com/niklas-heer/arch-repo) for manual setup and key fingerprint verification.
+
+The package installs the program as `/usr/bin/sideporch` and sets up no service. To [run it on a server](@/docs/get-started/run-on-a-server.md), use that path in `ExecStart`. [Update it with pacman](@/docs/get-started/update.md#install-the-new-version).
 
 ## Homebrew
 

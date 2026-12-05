@@ -31,10 +31,11 @@ To keep Sideporch from contacting GitHub at all, for example on a server without
 | --- | --- |
 | The install script | `sudo sideporch update`, then `sudo systemctl restart sideporch`. Or **Update now** under Admin → Updates, when [Sideporch may update itself](#let-sideporch-update-itself). |
 | Docker | `docker pull ghcr.io/niklas-heer/sideporch` and recreate the container; with Compose, `docker compose pull && docker compose up -d`. |
+| Arch Linux and Omarchy package | `omarchy update` on Omarchy or `sudo pacman -Syu` on Arch Linux, then restart Sideporch. |
 | Homebrew | `brew upgrade sideporch`, then `brew services restart sideporch`. |
 | NixOS | Update the flake input (`nix flake update sideporch`) and rebuild. |
 
-Admin → Updates shows the right way for your server.
+Admin → Updates shows the right way for your server, except for the pacman package. Sideporch doesn't detect that package yet and suggests `sudo sideporch update`. Don't run it there, because pacman manages the program file.
 
 Read the release notes first: anything you need to do before upgrading is listed there.
 
