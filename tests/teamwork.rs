@@ -879,6 +879,14 @@ async fn backups_download_schedule_and_restore() {
         .flatten()
         .collect();
     assert_eq!(stored.len(), 1);
+    // A backup holds the secret key, so only the server's user reads it,
+    // whatever permissions the process gives new files.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = stored[0].metadata().unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
     let page = admin.page("/admin/backups").await;
     let name = between(&page, "/admin/backups/files/", "\"").to_owned();
     let stored = admin.get(&format!("/admin/backups/files/{name}")).await;

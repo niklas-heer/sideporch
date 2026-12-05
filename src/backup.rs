@@ -18,7 +18,7 @@ use flate2::{Compression, read::GzDecoder, write::GzEncoder};
 use rusqlite::Connection;
 
 use crate::{
-    AppState,
+    AppState, data_dir,
     error::{AppError, AppResult},
     now_ms, store,
 };
@@ -190,7 +190,8 @@ pub async fn write_to(state: &AppState, path: PathBuf, include_key: bool) -> App
         .await?;
     tokio::task::spawn_blocking(move || {
         let partial = path.with_extension("partial");
-        let file = File::create(&partial).map_err(AppError::internal)?;
+        // It may hold the secret key, so it is private from the start.
+        let file = data_dir::create_private_file(&partial).map_err(AppError::internal)?;
         pack(
             &snapshot,
             &data_dir,
@@ -234,9 +235,7 @@ pub async fn run_scheduled(state: &AppState) -> AppResult<()> {
     let now = now_ms();
     let name = file_name(now);
     let result = async {
-        tokio::fs::create_dir_all(&dir)
-            .await
-            .map_err(AppError::internal)?;
+        data_dir::create(&dir).map_err(AppError::internal)?;
         write_to(state, dir.join(&name), settings.include_key).await?;
         let keep = usize::try_from(settings.keep).unwrap_or(7);
         for old in list(&dir).into_iter().skip(keep) {
@@ -319,7 +318,7 @@ pub fn restore(archive: &Path, data_dir: &Path, force: bool) -> Result<usize, St
             data_dir.display()
         ));
     }
-    std::fs::create_dir_all(data_dir).map_err(|error| error.to_string())?;
+    data_dir::create(data_dir).map_err(|error| error.to_string())?;
     if archive
         .extension()
         .is_some_and(|extension| extension == "db")

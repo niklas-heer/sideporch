@@ -29,8 +29,10 @@ The page shows when the last backup ran, and any error.
 {{<shot name="backups" alt="Admin, Backups: a Download backup button, and a daily schedule that keeps the newest 7 backups in the backups directory, including the secret key." caption="A download button, and backups written every day." />}}
 
 {% <note kind="warning"> %}
-A backup holds every message, including private channels and direct messages. Keep backups as private as the server.
+A backup holds every message, including private channels and direct messages, and usually `secret.key`. Keep backups as private as the server.
 {% </note> %}
+
+Only the user Sideporch runs as can read the backups it writes. The same goes for the data directory: Sideporch creates it for that user alone, and at every start takes other users' access away from it, from its database and key, and from earlier backups. If another user's job copies backups, run it as the Sideporch user or as root. A data directory or backup directory that is a symbolic link keeps its permissions.
 
 ## Restore
 

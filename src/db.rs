@@ -1055,7 +1055,7 @@ fn keep_copy(conn: &Connection, path: &Path, applied: i64) -> AppResult<PathBuf>
         .parent()
         .unwrap_or_else(|| Path::new("."))
         .join(UPGRADE_DIR);
-    std::fs::create_dir_all(&dir).map_err(AppError::internal)?;
+    crate::data_dir::create(&dir).map_err(AppError::internal)?;
     let stamp = jiff::Timestamp::now().strftime("%Y%m%d-%H%M%S");
     let copy = dir.join(format!("sideporch-schema{applied}-{stamp}.db"));
     let target = copy

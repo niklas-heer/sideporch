@@ -14,6 +14,7 @@ mod blobs;
 mod bots;
 mod cloudflare;
 mod community;
+mod data_dir;
 mod db;
 mod demo;
 mod emoji;
@@ -60,7 +61,7 @@ use axum::Router;
 use sha2::{Digest, Sha256};
 
 use crate::{ai::Ai, automations::Automations, db::Db, push::Push, realtime::Hub, secrets::Vault};
-pub use crate::{backup::restore, error::AppError as Error};
+pub use crate::{backup::restore, data_dir::restrict_new_files, error::AppError as Error};
 
 /// Where Sideporch keeps its data and how people reach it.
 #[derive(Debug, Clone)]
@@ -319,9 +320,13 @@ impl Sideporch {
     /// Fails if the data directory or database cannot be opened.
     pub async fn open(config: Config) -> Result<Self, Error> {
         let cloudflare = cloudflare_access(&config)?.map(Arc::new);
-        std::fs::create_dir_all(&config.data_dir).map_err(Error::internal)?;
+        data_dir::prepare(&config.data_dir).map_err(Error::internal)?;
         let db_path = config.data_dir.join("sideporch.db");
         let db = Db::open(&db_path)?;
+        // Backups may be outside the data directory, where only the
+        // database says.
+        let backup = db.call(|conn| backup::Settings::load(conn)).await?;
+        data_dir::tighten_backups(&backup.directory(&config.data_dir));
         let blobs = blobs::Blobs::open(&config.data_dir)?;
         let store_blobs = blobs.clone();
         let (moved, removed) = db
