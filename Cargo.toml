@@ -25,15 +25,15 @@ hyper = "1.11.1"
 hyper-rustls = { version = "0.27.10", default-features = false, features = ["ring", "webpki-roots", "http1", "http2", "tls12"] }
 hyper-util = { version = "0.1.21", features = ["client-legacy", "http1", "http2", "tokio"] }
 jiff = { version = "0.2.37", features = ["tzdb-bundle-always"] }
-lettre = { version = "0.11.23", default-features = false, features = ["builder", "hostname", "smtp-transport", "tokio1-rustls", "ring", "webpki-roots"] }
+lettre = { version = "0.11.24", default-features = false, features = ["builder", "hostname", "smtp-transport", "tokio1-rustls", "ring", "webpki-roots"] }
 maud = { version = "0.27.0", features = ["axum"] }
 minisign-verify = "0.3"
 mlua = { version = "0.12.1", features = ["lua54", "vendored", "send", "serde"] }
 phosphor-svgs = "0.5.0"
-pulldown-cmark = { version = "0.13.4", default-features = false, features = ["html"] }
+pulldown-cmark = { version = "0.13.6", default-features = false, features = ["html"] }
 qrcode = { version = "0.14.1", default-features = false, features = ["svg"] }
 ring = { version = "0.17.14", default-features = false, features = ["alloc"] }
-rusqlite = { version = "0.40.2", features = ["bundled"] }
+rusqlite = { version = "0.41.0", features = ["bundled"] }
 rustfft = "6.4.1"
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
 selene-lib = { version = "0.31.0", default-features = false, features = ["lua54"] }
@@ -43,17 +43,20 @@ sha2 = "0.11.0"
 stylua = { version = "2.5.2", default-features = false, features = ["lua54"] }
 sysinfo = { version = "0.39.6", default-features = false, features = ["system", "disk"] }
 tar = { version = "0.4.46", default-features = false }
-tokio = { version = "1.53.1", features = ["fs", "macros", "rt-multi-thread", "net", "process", "signal", "sync", "time"] }
+tokio = { version = "1.53.3", features = ["fs", "macros", "rt-multi-thread", "net", "process", "signal", "sync", "time"] }
 tower-service = "0.3.3"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 tract-onnx = "0.23.8"
-web-push-native = "0.5.0"
+# Upstream's fix for RUSTSEC-2026-0387 (timing leaks in crypto-bigint 0.5,
+# through p256 0.13) is merged but not yet on crates.io. Go back to the
+# crates.io release once it is out.
+web-push-native = { git = "https://github.com/leotaku/web-push-native", rev = "73e9b75fc40c958569226e4e9356e0d72edc9abc" }
 whatlang = "0.18.0"
 zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2"] }
 
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "1.1.5", default-features = false, features = ["std", "fs", "process"] }
+rustix = { version = "1.1.6", default-features = false, features = ["std", "fs", "process"] }
 
 [build-dependencies]
 encre-css = "0.21.1"

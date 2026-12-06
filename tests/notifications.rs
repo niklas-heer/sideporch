@@ -19,7 +19,7 @@ use jiff::{Timestamp, tz::TimeZone};
 use reqwest::StatusCode;
 use serde_json::json;
 use tokio::sync::mpsc;
-use web_push_native::p256::{SecretKey, elliptic_curve::sec1::ToEncodedPoint};
+use web_push_native::p256::{SecretKey, elliptic_curve::sec1::ToSec1Point};
 
 const DAYS: [&str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 
@@ -59,7 +59,7 @@ async fn setup() -> Setup {
     let bea = invite(&server, &admin, "Bea", "bea").await;
     let (service, pushes) = push_service().await;
     let secret = SecretKey::from_slice(&[7; 32]).unwrap();
-    let public = secret.public_key().to_encoded_point(false);
+    let public = secret.public_key().to_sec1_point(false);
     let subscription = json!({
         "endpoint": format!("{service}/push/bea"),
         "keys": {

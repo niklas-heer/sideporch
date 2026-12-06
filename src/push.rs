@@ -112,15 +112,14 @@ impl Push {
     ) -> Result<StatusCode, Box<dyn std::error::Error + Send + Sync>> {
         let p256dh = Base64UrlUnpadded::decode_vec(&subscription.p256dh)
             .map_err(|_| "invalid p256dh key")?;
-        let auth =
-            Base64UrlUnpadded::decode_vec(&subscription.auth).map_err(|_| "invalid auth secret")?;
-        if auth.len() != 16 {
-            return Err("invalid auth secret".into());
-        }
+        let auth: Auth = Base64UrlUnpadded::decode_vec(&subscription.auth)
+            .ok()
+            .and_then(|auth| auth.try_into().ok())
+            .ok_or("invalid auth secret")?;
         let request = WebPushBuilder::new(
             subscription.endpoint.parse()?,
             PublicKey::from_sec1_bytes(&p256dh)?,
-            Auth::clone_from_slice(&auth),
+            auth,
         )
         .with_valid_duration(Duration::from_hours(24))
         .with_vapid(&self.key, &self.subject)
