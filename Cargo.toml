@@ -30,7 +30,7 @@ maud = { version = "0.27.0", features = ["axum"] }
 minisign-verify = "0.3"
 mlua = { version = "0.12.1", features = ["lua54", "vendored", "send", "serde"] }
 phosphor-svgs = "0.5.0"
-pulldown-cmark = { version = "0.13.4", default-features = false, features = ["html"] }
+pulldown-cmark = { version = "0.13.6", default-features = false, features = ["html"] }
 qrcode = { version = "0.14.1", default-features = false, features = ["svg"] }
 ring = { version = "0.17.14", default-features = false, features = ["alloc"] }
 rusqlite = { version = "0.41.0", features = ["bundled"] }
@@ -43,7 +43,7 @@ sha2 = "0.11.0"
 stylua = { version = "2.5.2", default-features = false, features = ["lua54"] }
 sysinfo = { version = "0.39.6", default-features = false, features = ["system", "disk"] }
 tar = { version = "0.4.46", default-features = false }
-tokio = { version = "1.53.1", features = ["fs", "macros", "rt-multi-thread", "net", "process", "signal", "sync", "time"] }
+tokio = { version = "1.53.3", features = ["fs", "macros", "rt-multi-thread", "net", "process", "signal", "sync", "time"] }
 tower-service = "0.3.3"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
@@ -56,7 +56,7 @@ whatlang = "0.18.0"
 zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2"] }
 
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "1.1.5", default-features = false, features = ["std", "fs", "process"] }
+rustix = { version = "1.1.6", default-features = false, features = ["std", "fs", "process"] }
 
 [build-dependencies]
 encre-css = "0.21.1"
