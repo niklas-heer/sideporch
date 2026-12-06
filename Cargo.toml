@@ -25,7 +25,7 @@ hyper = "1.11.1"
 hyper-rustls = { version = "0.27.10", default-features = false, features = ["ring", "webpki-roots", "http1", "http2", "tls12"] }
 hyper-util = { version = "0.1.21", features = ["client-legacy", "http1", "http2", "tokio"] }
 jiff = { version = "0.2.37", features = ["tzdb-bundle-always"] }
-lettre = { version = "0.11.23", default-features = false, features = ["builder", "hostname", "smtp-transport", "tokio1-rustls", "ring", "webpki-roots"] }
+lettre = { version = "0.11.24", default-features = false, features = ["builder", "hostname", "smtp-transport", "tokio1-rustls", "ring", "webpki-roots"] }
 maud = { version = "0.27.0", features = ["axum"] }
 minisign-verify = "0.3"
 mlua = { version = "0.12.1", features = ["lua54", "vendored", "send", "serde"] }
