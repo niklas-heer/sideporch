@@ -25,7 +25,7 @@ use serde_json::json;
 use tokio::sync::mpsc;
 use web_push_native::{
     Auth,
-    p256::{SecretKey, elliptic_curve::sec1::ToEncodedPoint},
+    p256::{SecretKey, elliptic_curve::sec1::ToSec1Point},
 };
 
 fn file_ids(page: &str) -> Vec<i64> {
@@ -386,8 +386,8 @@ async fn push_notifications_reach_people_who_are_away() {
 
     // Bea's browser subscribes with its own key pair and auth secret.
     let secret = SecretKey::from_slice(&[7; 32]).unwrap();
-    let public = secret.public_key().to_encoded_point(false);
-    let auth = [9_u8; 16];
+    let public = secret.public_key().to_sec1_point(false);
+    let auth: Auth = [9; 16];
     let subscription = json!({
         "endpoint": format!("{service}/push/bea"),
         "keys": {
@@ -408,9 +408,7 @@ async fn push_notifications_reach_people_who_are_away() {
     );
 
     let decrypt = |body: &Bytes| -> serde_json::Value {
-        let plain =
-            web_push_native::decrypt(body.to_vec(), &secret, &Auth::clone_from_slice(&auth))
-                .unwrap();
+        let plain = web_push_native::decrypt(body.to_vec(), &secret, &auth).unwrap();
         serde_json::from_slice(&plain).unwrap()
     };
 
