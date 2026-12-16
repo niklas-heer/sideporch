@@ -38,6 +38,9 @@
               # Git dependencies in Cargo.toml, by the commit they are pinned to.
               outputHashes."web-push-native-0.5.0" = "sha256-hdaxw7vy+Z/Z1f6M0omL2tAKV6x0/bvGXINOaXjQvk0=";
             };
+            # Compile the SQLite that Cargo.lock pins into the binary. Otherwise
+            # nixpkgs makes Rust packages link its own C libraries.
+            dontCargoUseSystemLibs = true;
             # The end-to-end tests start real servers on 127.0.0.1.
             __darwinAllowLocalNetworking = true;
             doCheck = true;
