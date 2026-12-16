@@ -32,7 +32,7 @@ To look at a build with a plain static server, give it the address:
   (no blank lines inside). `site.js` draws them with the Mermaid build
   Sideporch ships; `vendor.sh` unpacks it into `static/vendor/` before each
   build and preview.
-- `static/`: the stylesheet, `site.js` (the hero conversation, copy buttons,
+- `static/`: the stylesheet, `chat.js` (the sample chat), `site.js` (copy buttons,
   search, the docs menu and the screenshot viewer), fonts, the logo and
   `img/<version>/`, where every screenshot lives, named after the version it
   shows (`data/screenshots.toml`; `mise run screenshots` retakes them and
@@ -40,7 +40,64 @@ To look at a build with a plain static server, give it the address:
   `og.png` is the 1200×630 picture link previews show; remake it when the
   look or the channel screenshot changes a lot.
 
+## Sample chat and daily totals
+
+Visitors can [reply and vote](https://sideporch.app/#try) without signing in.
+The sample lives in [the homepage](templates/partials/chat.html) and
+[chat.js](static/chat.js). The [live demo](https://sideporch-demo.fly.dev)
+still runs a separate server and resets every night.
+
+The ten sample ballots split 4, 4 and 2. Whatever the visitor ranks, the taco
+truck drops out first. One of its two original votes goes to each finalist.
+Rank tacos alone to see a tie, or rank another place second to break it.
+If you change the sample ballots, check the tally against
+[Sideporch’s rules](../src/polls.rs).
+
+Only the homepage on sideporch.app sends counts. A visible page counts
+`view` once. Adding a local reply counts `reply` and casting a ballot counts
+`vote`. Links to the live demo, documentation and repository count `demo`,
+`docs` and `github`. Opening installation instructions or copying the Docker
+command counts `install`. Each action counts at most once per page load.
+Browser automation, Do Not Track and Global Privacy Control skip counting.
+
+[Vercel middleware](middleware.js) accepts empty same-origin posts to
+`/_events/<action>/`. Keep the final slash. Vercel redirects paths without it,
+and the browser refuses redirects for these posts. The [relay](counters/relay.mjs)
+sends a fresh request with just the action name to a Cloudflare Worker.
+It copies no visitor headers, replies or rankings. The Worker limits each action
+to 120 requests per minute and calls the private `SideporchMetrics` binding.
+The marker header is public, so treat totals as estimates.
+
+### Check the example
+
+From the repository root, build the site first. The browser checks use the
+production URL with local assets and intercept all count requests.
+
+```sh
+mise run site-build
+npm install --prefix website/tests --no-save --package-lock=false playwright@1.63.0 axe-core@4.10.3
+website/tests/node_modules/.bin/playwright install chromium webkit
+node --test website/tests/counters.test.mjs
+node website/tests/browser.mjs
+```
+
 ## Deploying
+
+Deploy the private receiver with `SideporchMetrics` first. Set `COUNTER_SERVICE`
+to its Worker name. From the repository root, build the ignored configuration
+and deploy the counting Worker before pushing the website to Vercel.
+
+```sh
+node website/counters/config.mjs
+npx wrangler@4.173.1 deploy --config website/counters/.wrangler/production.json --dry-run
+npx wrangler@4.173.1 deploy --config website/counters/.wrangler/production.json
+```
+
+After Vercel deploys, run `node website/tests/browser.mjs --live`.
+It blocks count requests. Separately check a real visit in the daily totals.
+To roll back, restore the previous Vercel deployment first. Keep the Worker
+available while any deployed page still uses it.
+
 
 Zola and Pagefind are pinned in the repository's `mise.toml`, with their
 download checksums in `mise.lock`. Vercel (and the Dagger `site` check) run

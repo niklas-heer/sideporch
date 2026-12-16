@@ -1,0 +1,77 @@
+<figure class="porch" aria-label="Sample conversation in Sideporch">
+  <svg class="roof" viewBox="0 0 640 120" preserveAspectRatio="none" aria-hidden="true">
+    <path d="M6 118V8l628 74" fill="none" stroke="currentColor" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+  </svg>
+  <span class="lamp" aria-hidden="true"></span>
+  <section class="window" id="try" tabindex="-1" aria-labelledby="sample-channel">
+    <div class="window-head">
+      <h2 id="sample-channel"><span>#</span> friday-plans</h2>
+      <span class="here">4 here</span>
+      <button type="button" class="quiet" id="reset-chat" hidden>Start over</button>
+    </div>
+    <ol class="talk">
+      <li class="msg">
+        <span class="avatar mara" aria-hidden="true">M</span>
+        <div>
+          <p class="who">Mara <time>17:02</time></p>
+          <p>We shipped! Dinner on Friday? I’ll book if we pick a place.</p>
+          <details class="thread">
+            <summary><span>2 replies</span> · Join the thread</summary>
+            <ol>
+              <li><b>Jonas</b> Count me in. I can make it by seven.</li>
+              <li><b>Lena</b> Save me a seat too!</li>
+            </ol>
+          </details>
+        </div>
+      </li>
+      <li class="msg">
+        <span class="avatar ayo" aria-hidden="true">A</span>
+        <div>
+          <p class="who">Ayo <time>17:04</time></p>
+          <div class="poll" role="group" aria-labelledby="question">
+            <p id="question">Where do we eat? <span>Ranked poll</span></p>
+            <noscript>Ten people voted. Ramen Ichi and Pizza Nonna are tied after the taco votes moved. Enable JavaScript to reply or vote.</noscript>
+            <div id="ballot" hidden>
+              <p class="hint">Pick in order, favorite first. Pick again to remove.</p>
+              <button type="button" class="option"><span class="rank"></span>Ramen Ichi</button>
+              <button type="button" class="option"><span class="rank"></span>Pizza Nonna</button>
+              <button type="button" class="option"><span class="rank"></span>Taco truck</button>
+              <div class="poll-actions">
+                <span>10 votes so far</span>
+                <button type="button" id="vote" class="send" disabled>Vote</button>
+              </div>
+            </div>
+            <div id="result" hidden>
+              <p class="verdict" tabindex="-1"></p>
+              <p class="hint">11 ballots · Round 1 → Round 2</p>
+              <ol class="bars"></ol>
+              <p id="transfer"></p>
+              <button type="button" class="quiet" id="change">Change vote</button>
+            </div>
+          </div>
+        </div>
+      </li>
+      <li class="msg">
+        <span class="avatar lena" aria-hidden="true">L</span>
+        <div>
+          <p class="who">Lena <time>17:06</time></p>
+          <p>I’m cycling over from the office. Who’s coming?</p>
+          <details class="thread">
+            <summary><span>1 reply</span> · Join the thread</summary>
+            <ol>
+              <li><b>Ayo</b> Meet by the bike racks at half past six?</li>
+            </ol>
+          </details>
+        </div>
+      </li>
+    </ol>
+    <template id="composer">
+      <div class="composer">
+        <textarea rows="1" autocomplete="off" spellcheck="false" maxlength="500" placeholder="Write a reply…"></textarea>
+        <button type="button" class="send" disabled>Reply</button>
+      </div>
+    </template>
+    <p id="notice">Sample chat. Replies and votes stay in this tab until you reload.</p>
+    <p class="sr-only" role="status"></p>
+  </section>
+</figure>

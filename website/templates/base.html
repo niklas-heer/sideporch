@@ -60,7 +60,10 @@
 
   <footer>
     <img src="{{ get_url(path='logo.svg') }}" alt="" width="28" height="28">
+    <div>
     <p>Sideporch is free software under the MIT license. <a href="{{ get_url(path='@/docs/_index.md') }}">Documentation</a>, <a href="{{ config.extra.repo }}">source on GitHub</a>, <a href="{{ config.extra.repo }}/releases">releases</a>, <a href="{{ config.extra.repo }}/issues">issues</a>.</p>
+    {% block homepage_notice %}{% endblock %}
+    </div>
   </footer>
 </body>
 </html>

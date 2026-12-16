@@ -1,33 +1,14 @@
-// The site's only script. Everything works without it except search:
-// the hero conversation is simply all there, screenshot links open the
-// image, and the docs menu shows above the page.
+// Shared by the homepage and docs. Search needs JavaScript.
 "use strict";
 
 (() => {
   document.documentElement.classList.add("js");
 
-  // The landing page's conversation arrives once, message by message.
-  const talk = document.querySelector("[data-talk]");
-  const typing = document.querySelector("[data-typing]");
-  const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  if (talk && !calm) {
-    const messages = [...talk.children];
-    talk.classList.add("playing");
-    let at = 400;
-    messages.forEach((message, index) => {
-      at += Number(message.dataset.delay || 0);
-      if (index > 0 && typing) setTimeout(() => typing.classList.add("on"), at - 700);
-      setTimeout(() => {
-        typing?.classList.remove("on");
-        message.classList.add("here");
-      }, at);
-    });
-  }
-
   const copy = async (button, text) => {
     try {
       await navigator.clipboard.writeText(text);
       button.textContent = "Copied";
+      button.dispatchEvent(new Event("copied", { bubbles: true }));
     } catch {
       button.textContent = "Select it";
     }
