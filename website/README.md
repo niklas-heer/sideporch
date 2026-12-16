@@ -60,7 +60,7 @@ Only the homepage on sideporch.app sends counts. A visible page counts
 command counts `install`. Each action counts at most once per page load.
 Browser automation, Do Not Track and Global Privacy Control skip counting.
 
-[Vercel middleware](middleware.js) accepts empty same-origin posts to
+[Vercel middleware](middleware.js) runs at the edge and accepts empty same-origin posts to
 `/_events/<action>/`. Keep the final slash. Vercel redirects paths without it,
 and the browser refuses redirects for these posts. The [relay](counters/relay.mjs)
 sends a fresh request with just the action name to a Cloudflare Worker.
@@ -94,10 +94,10 @@ npx wrangler@4.173.1 deploy --config website/counters/.wrangler/production.json
 ```
 
 After Vercel deploys, run `node website/tests/browser.mjs --live`.
-It blocks count requests. Separately check a real visit in the daily totals.
+It blocks browser counts and checks the live endpoint with Do Not Track enabled.
+Separately check a real visit in the daily totals.
 To roll back, restore the previous Vercel deployment first. Keep the Worker
 available while any deployed page still uses it.
-
 
 Zola and Pagefind are pinned in the repository's `mise.toml`, with their
 download checksums in `mise.lock`. Vercel (and the Dagger `site` check) run

@@ -162,6 +162,21 @@ async function privacy(browser) {
   }
 }
 
+if (live) {
+  // The UI can still work when the deployed middleware fails to start.
+  // Check routing without incrementing the daily totals.
+  const endpoint = origin + "/_events/view/";
+  for (const [source, expected] of [[origin, 204], ["https://example.org", 403]]) {
+    const response = await fetch(endpoint, {
+      method: "POST",
+      headers: { Origin: source, "Sec-Fetch-Site": "same-origin", "X-Site-Event": "1", DNT: "1" },
+      redirect: "error",
+      signal: AbortSignal.timeout(10000),
+    });
+    assert.equal(response.status, expected, "Live counter endpoint");
+  }
+}
+
 for (const engine of [chromium, webkit]) {
   const browser = await engine.launch();
   try {
