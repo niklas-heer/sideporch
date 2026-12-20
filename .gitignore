@@ -17,7 +17,6 @@ result
 /tools/loadtest/results/.samples
 /website/public/
 /website/tests/node_modules/
-/website/.vercel/
-/website/counters/.wrangler/
+/website/.wrangler/
 /website/static/vendor/
 /scripts/node_modules

@@ -1,8 +1,8 @@
 # sideporch.app
 
 Sideporch's website and documentation, built with [Zola](https://www.getzola.org)
-and searched with [Pagefind](https://pagefind.app). Vercel serves it at
-<https://sideporch.app> (project root directory `website`).
+and searched with [Pagefind](https://pagefind.app). Cloudflare Workers serves it at
+<https://sideporch.app> as static assets with a small Worker for `/_events/*`.
 
 ```sh
 mise run site         # preview with live reload at http://127.0.0.1:1111
@@ -60,13 +60,11 @@ Only the homepage on sideporch.app sends counts. A visible page counts
 command counts `install`. Each action counts at most once per page load.
 Browser automation, Do Not Track and Global Privacy Control skip counting.
 
-[Vercel middleware](middleware.js) runs at the edge and accepts empty same-origin posts to
-`/_events/<action>/`. Keep the final slash. Vercel redirects paths without it,
-and the browser refuses redirects for these posts. The [relay](counters/relay.mjs)
-sends a fresh request with just the action name to a Cloudflare Worker.
-It copies no visitor headers, replies or rankings. The Worker limits each action
-to 120 requests per minute and calls the private `SideporchMetrics` binding.
-The marker header is public, so treat totals as estimates.
+[worker.mjs](worker.mjs) runs only for `/_events/*` and accepts empty
+same-origin posts to `/_events/<action>/`. It checks the origin, privacy
+signals and empty body, limits each action to 120 requests per minute, and
+calls the private `SideporchMetrics` binding directly. Static pages, docs and
+Pagefind assets are served directly as Cloudflare Workers Static Assets.
 
 ### Check the example
 
@@ -84,33 +82,26 @@ node website/tests/browser.mjs
 ## Deploying
 
 Deploy the private receiver with `SideporchMetrics` first. Set `COUNTER_SERVICE`
-to its Worker name. From the repository root, build the ignored configuration
-and deploy the counting Worker before pushing the website to Vercel.
+to its Worker name, build the site, generate the ignored Worker config, and
+deploy with Wrangler:
 
 ```sh
-node website/counters/config.mjs
-npx wrangler@4.173.1 deploy --config website/counters/.wrangler/production.json --dry-run
-npx wrangler@4.173.1 deploy --config website/counters/.wrangler/production.json
+mise run site-build
+COUNTER_SERVICE=leitstand node website/config.mjs
+npx --yes wrangler@4.173.1 deploy --config website/.wrangler/production.json --dry-run
+npx --yes wrangler@4.173.1 deploy --config website/.wrangler/production.json
 ```
 
-After Vercel deploys, run `node website/tests/browser.mjs --live`.
-It blocks browser counts and checks the live endpoint with Do Not Track enabled.
-Separately check a real visit in the daily totals.
-To roll back, restore the previous Vercel deployment first. Keep the Worker
-available while any deployed page still uses it.
+`www.sideporch.app` redirects to `https://sideporch.app` with HTTP 308 via a
+Cloudflare zone redirect rule. After deploying, run
+`node website/tests/browser.mjs --live` and separately check a real visit in
+the daily totals. To roll back, restore the previous Worker version in
+Cloudflare.
 
 Zola and Pagefind are pinned in the repository's `mise.toml`, with their
-download checksums in `mise.lock`. Vercel (and the Dagger `site` check) run
-`ci-build.sh`, which downloads the same files from the URLs in `mise.lock`,
-checks their checksums and builds. It does not use mise, because mise would
-check the downloads' GitHub attestations through the GitHub API, whose
-unauthenticated limit Vercel's builders share. Preview deployments link to
-their own address.
-
-Vercel deploys when this directory or the tool pins changed since its last
-deployment (`ignoreCommand` in `vercel.json`), so pushing several commits at
-once still deploys website changes that aren't in the last one. When the
-last deployment's commit isn't in Vercel's shallow clone, it builds.
+download checksums in `mise.lock`. The Dagger `site` check runs `ci-build.sh`,
+which downloads the same files from the URLs in `mise.lock`, checks their
+checksums and builds.
 
 To upgrade Zola or Pagefind, change `mise.toml`, then run
 `GITHUB_TOKEN=$(gh auth token) mise lock --platform linux-x64,linux-arm64,macos-arm64,macos-x64`.

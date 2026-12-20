@@ -1,13 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { config } from "../middleware.js";
-import worker, { relay } from "../counters/relay.mjs";
+import worker from "../worker.mjs";
 
 const origin = "https://sideporch.app";
-const receiver = "https://sideporch-counts.niklas-heer.workers.dev";
 const names = ["view", "reply", "vote", "demo", "install", "docs", "github"];
-function request(action, headers = {}, body, host = origin) {
-  return new Request(`${host}/_events/${action}/`, {
+
+function request(action, headers = {}, body, host = origin, slash = "/") {
+  return new Request(`${host}/_events/${action}${slash}`, {
     method: "POST",
     headers: {
       origin,
@@ -22,71 +21,64 @@ function request(action, headers = {}, body, host = origin) {
   });
 }
 
-test("Vercel forwards only the action to the matching Worker binding", async () => {
-  assert.equal(config.matcher, "/_events/:path*");
+test("Worker records each valid action through the private SideporchMetrics binding", async () => {
   const recorded = [];
   for (const name of names) {
-    const response = await relay(request(name), (url, init) => {
-      assert.equal(url, receiver + "/_events/" + name);
-      assert.equal(init.redirect, "error");
-      assert.equal(init.body, undefined);
-      assert.deepEqual(init.headers, { "X-Sideporch-Event": "1" });
-      return worker.fetch(new Request(url, init), {
-        EVENT_LIMIT: { limit: async ({ key }) => ({ success: key === name }) },
-        COUNTERS: { record: async value => Boolean(recorded.push(value)) },
-      });
+    const response = await worker.fetch(request(name), {
+      EVENT_LIMIT: { limit: async ({ key }) => ({ success: key === name }) },
+      COUNTERS: { record: async value => Boolean(recorded.push(value)) },
     });
     assert.equal(response.status, 204);
   }
   assert.deepEqual(recorded, names);
 });
 
-test("check the public Host, privacy headers and real stream contents", async () => {
-  let sends = 0;
-  const send = async () => {
-    sends++;
-    return new Response(null, { status: 204 });
-  };
-  const host = "sideporch.app";
-  const proxy = "http://localhost:3000";
-  const stream = new ReadableStream({ start(c) { c.close(); } });
-  assert.equal((await relay(request("reply", { host }, stream, proxy), send)).status, 204);
-  assert.equal(sends, 1);
-  for (const invalid of [
-    request("unknown"), request("view?reply=private"),
-    request("demo", {}, undefined, "https://preview.example"),
-    request("view", { origin: "https://evil.example" }),
-    request("view", { host: "preview.example" }),
-    request("view", { "x-forwarded-host": host }, undefined, proxy),
-    request("reply", { "sec-fetch-site": "cross-site" }),
-    request("vote", { "x-site-event": "" }),
-    request("reply", { "user-agent": "HeadlessChrome" }),
-    request("reply", { dnt: "1" }), request("vote", { "sec-gpc": "1" }),
-    request("install", { "content-length": "0" }, "text"),
-    request("install", {}, "text"), new Request(origin + "/_events/view/"),
-  ]) await relay(invalid, send);
-  assert.equal(sends, 1);
-  assert.equal((await relay(request("vote"), async () => { throw Error("offline"); })).status, 503);
-});
-
-test("the public receiver enforces the marker, origin, empty body and rate limit", async () => {
-  const marker = { "x-sideporch-event": "1" };
-  const url = receiver + "/_events/view";
-  const post = (headers = {}, body) => new Request(url, { method: "POST", headers: { ...marker, ...headers }, body });
-  let limited = 0;
+test("Worker enforces origin, headers, privacy opt-outs, empty body and rate limit", async () => {
   let writes = 0;
   const env = {
-    EVENT_LIMIT: { limit: async () => ({ success: ++limited > 1 }) },
-    COUNTERS: { record: async () => { writes++; return false; } },
+    EVENT_LIMIT: { limit: async () => ({ success: true }) },
+    COUNTERS: { record: async () => { writes++; return true; } },
   };
-  for (const invalid of [
-    new Request(url), new Request(url + "?query", { method: "POST", headers: marker }),
-    new Request(url, { method: "POST" }), post({ origin }), post({}, "text"),
-    post({ dnt: "1" }), post({ "sec-gpc": "1" }),
-  ]) await worker.fetch(invalid, env);
-  assert.equal(limited, 0);
-  assert.equal((await worker.fetch(post(), env)).status, 204);
-  assert.equal(writes, 0);
-  assert.equal((await worker.fetch(post(), env)).status, 503);
+  const emptyStream = new ReadableStream({ start(c) { c.close(); } });
+  assert.equal((await worker.fetch(request("reply", {}, emptyStream), env)).status, 204);
   assert.equal(writes, 1);
+  // Also accept path without trailing slash.
+  assert.equal((await worker.fetch(request("vote", {}, undefined, origin, ""), env)).status, 204);
+  assert.equal(writes, 2);
+
+  assert.equal((await worker.fetch(request("unknown"), env)).status, 404);
+  assert.equal((await worker.fetch(request("view?reply=private"), env)).status, 404);
+  assert.equal((await worker.fetch(new Request(origin + "/_events/view/"), env)).status, 405);
+  assert.equal((await worker.fetch(request("demo", {}, undefined, "https://preview.example"), env)).status, 403);
+  assert.equal((await worker.fetch(request("view", { origin: "https://evil.example" }), env)).status, 403);
+  assert.equal((await worker.fetch(request("reply", { "sec-fetch-site": "cross-site" }), env)).status, 400);
+  assert.equal((await worker.fetch(request("vote", { "x-site-event": "" }), env)).status, 400);
+  assert.equal((await worker.fetch(request("install", { "content-length": "0" }, "text"), env)).status, 400);
+  assert.equal((await worker.fetch(request("install", {}, "text"), env)).status, 400);
+
+  for (const skipped of [
+    request("reply", { "user-agent": "HeadlessChrome" }),
+    request("reply", { dnt: "1" }),
+    request("vote", { "sec-gpc": "1" }),
+  ]) {
+    assert.equal((await worker.fetch(skipped, env)).status, 204);
+  }
+  assert.equal(writes, 2);
+
+  // Rate-limited requests return 204 without writing.
+  assert.equal((await worker.fetch(request("view"), {
+    EVENT_LIMIT: { limit: async () => ({ success: false }) },
+    COUNTERS: { record: async () => { writes++; return true; } },
+  })).status, 204);
+  assert.equal(writes, 2);
+
+  // Binding failure returns 503.
+  assert.equal((await worker.fetch(request("vote"), {
+    EVENT_LIMIT: { limit: async () => ({ success: true }) },
+    COUNTERS: { record: async () => false },
+  })).status, 503);
+  assert.equal((await worker.fetch(request("vote"), {
+    EVENT_LIMIT: { limit: async () => { throw Error("offline"); } },
+    COUNTERS: { record: async () => true },
+  })).status, 503);
 });
