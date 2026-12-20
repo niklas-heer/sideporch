@@ -17,6 +17,7 @@ result
 /tools/loadtest/results/.samples
 /website/public/
 /website/tests/node_modules/
+/.wrangler/
 /website/.wrangler/
 /website/static/vendor/
 /scripts/node_modules
