@@ -113,6 +113,7 @@ async function channel(context, name, isPrivate = false, topic = "") {
 await form(ada, `/c/${general}/topic`, { topic: "Everything else. Be kind, write things down." });
 const design = await channel(grace, "design", false, "Mockups, feedback, fonts");
 const deploys = await channel(linus, "deploys", false, "Alerts, releases and approvals");
+const garden = await channel(rosa, "garden-club", false, "Seeds, swaps and Saturdays");
 const random = await channel(mo, "random");
 const plans = await channel(ada, "offsite-plans", true, "Shh");
 for (const who of [grace, mo]) {
@@ -203,6 +204,15 @@ await say(rosa, general, "Ramen it is. I'll book a table for Thursday 🍜");
 await say(rosa, design, "New onboarding illustrations, v3. Warmer colours, fewer words.");
 await say(grace, design, "Love the porch lantern 😍");
 await say(mo, design, "Can we try the headline in *Atkinson Hyperlegible*? It reads better at small sizes.");
+
+// #garden-club: neighbours on their phones.
+await say(rosa, garden, "The tomato seedlings are ready 🍅 I have 24 of them, four kinds. Who wants some?");
+const seedlings = await lastId(rosa, garden);
+await say(linus, garden, "Six for me please! Swap for basil?", seedlings);
+await say(mo, garden, "Can I pick some up on Saturday morning?", seedlings);
+await say(ada, garden, "I'm home from nine. Bring a box 📦", seedlings);
+await say(rosa, garden, "Saturday it is. Coffee's on me ☕", seedlings);
+for (const [who, emoji] of [[linus, "tomato"], [mo, "tomato"], [ada, "tomato"], [grace, "heart"]]) await react(who, garden, seedlings, emoji);
 
 // #deploys: an automation with approval buttons, Gatus alerts, and a diagram.
 await form(ada, "/automations", {
@@ -365,7 +375,7 @@ async function view(options = {}) {
   });
   return page;
 }
-async function shot(page, name) {
+async function shot(page, name, part = page) {
   await page.waitForTimeout(700);
   // The demo server runs without TLS; show its address as a real one would be.
   await page.evaluate(() => {
@@ -377,7 +387,7 @@ async function shot(page, name) {
       input.value = input.value.replaceAll("http://chat.porch.example", "https://chat.porch.example");
     }
   });
-  await page.screenshot({ path: `${out}/${name}.png` });
+  await part.screenshot({ path: `${out}/${name}.png` });
 }
 
 // Approve the api deploy as Ada, through the page.
@@ -524,13 +534,53 @@ for (const dark of [false, true]) {
   await shot(page, "person-card");
   await page.close();
 }
-{
-  const page = await view({ viewport: { width: 390, height: 844 }, mobile: true });
-  await page.goto(`${base}/c/${general}/t/${notes}`);
+for (const dark of [false, true]) {
+  const page = await view({ dark, viewport: { width: 390, height: 844 }, mobile: true });
+  await page.goto(`${base}/c/${garden}/t/${seedlings}`);
   await page.waitForTimeout(500);
-  await shot(page, "phone");
-  await page.goto(`${base}/home`);
-  await shot(page, "phone-home");
+  await shot(page, dark ? "phone-dark" : "phone");
+  if (!dark) {
+    await page.goto(`${base}/home`);
+    await shot(page, "phone-home");
+  }
+  await page.close();
+}
+// Close-ups for the landing page, at a size where their text is readable:
+// narrow windows, which show a page without the sidebar, in both modes.
+for (const dark of [false, true]) {
+  const suffix = dark ? "-dark" : "";
+  const page = await view({ dark, viewport: { width: 620, height: 408 } });
+  await page.goto(`${base}/search?q=${encodeURIComponent("relase notes")}`);
+  await page.evaluate(() => document.activeElement.blur());
+  await shot(page, `detail-search${suffix}`);
+
+  // A channel that votes on where to go: the homepage on phones, and the
+  // header picture (scripts/pictures.html).
+  await page.setViewportSize({ width: 600, height: 620 });
+  await page.goto(`${base}/c/${general}`);
+  await page.waitForTimeout(400);
+  await page.evaluate(() => document.activeElement.blur());
+  await shot(page, `detail-poll${suffix}`);
+
+  // A deploy that waits for someone to approve it.
+  await page.setViewportSize({ width: 620, height: 408 });
+  await page.goto(`${base}/c/${deploys}`);
+  const waiting = await page.$$eval("a[data-reply-count].inline-flex", (links) => links.map((link) => link.getAttribute("href")).at(-1));
+  await page.goto(base + waiting);
+  await page.waitForSelector("aside button:has-text('Approve')");
+  await page.evaluate(() => document.activeElement.blur());
+  await shot(page, `detail-approval${suffix}`);
+
+  // The invite link that brings someone in.
+  await page.setViewportSize({ width: 620, height: 900 });
+  await page.goto(`${base}/people`);
+  const invites = page.locator("section:has(h2:text-is('Invite links'))");
+  await invites.evaluate((section) => {
+    section.style.cssText = "margin:0;padding:1.25rem";
+    for (const link of [...section.querySelectorAll("ul > li")].slice(1)) link.remove();
+  });
+  await invites.scrollIntoViewIfNeeded();
+  await shot(page, `detail-invite${suffix}`, invites);
   await page.close();
 }
 {
@@ -538,8 +588,8 @@ for (const dark of [false, true]) {
   const page = await browser.newPage({ viewport: { width: 1000, height: 960 }, deviceScaleFactor: 2 });
   const image = (name) => `data:image/png;base64,${readFileSync(`${out}/${name}.png`).toString("base64")}`;
   await page.setContent(`<body style="margin:0;background:transparent">
-    <div id="frame" style="display:flex;gap:56px;justify-content:center;padding:48px;background:linear-gradient(135deg,#DDEBE7,#F6F1E4)">
-      ${["phone-home", "phone"].map((name) => `<img src="${image(name)}" style="width:390px;border-radius:36px;border:10px solid #1B2F2C;box-shadow:0 24px 48px rgba(27,47,44,.25)">`).join("")}
+    <div id="frame" style="display:flex;gap:56px;justify-content:center;padding:52px 0;background:radial-gradient(34rem 26rem at 50% 18%,#F5C04A40,#F5C04A12 48%,transparent 78%),linear-gradient(#19302F,#1F3A3B 55%,#2C4B4B)">
+      ${["phone-home", "phone"].map((name) => `<img src="${image(name)}" style="width:390px;border-radius:44px;border:9px solid #0E1719;box-shadow:0 0 0 1px #ffffff26,0 28px 56px -12px rgba(0,0,0,.55)">`).join("")}
     </div></body>`);
   await page.locator("#frame").screenshot({ path: `${out}/phones.png` });
   await page.close();
