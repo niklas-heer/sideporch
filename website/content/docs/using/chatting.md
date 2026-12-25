@@ -37,7 +37,7 @@ Messages are Markdown, as on GitHub:
 
 Code blocks marked ` ```mermaid ` are drawn as diagrams with [Mermaid](https://mermaid.js.org): flowcharts, sequence diagrams, timelines and more.
 
-Press <kbd>Enter</kbd> to send and <kbd>Shift</kbd> <kbd>Enter</kbd> for a new line. On phones, Enter makes a new line and the send button sends.
+Press <kbd>Enter</kbd> to send and <kbd>Shift</kbd> <kbd>Enter</kbd> for a new line. On phones, Enter makes a new line and the send button sends. What you haven't sent yet waits in the box on this device, even after you close the tab, until you send it or sign out.
 
 ## Reply to a message
 
@@ -61,7 +61,7 @@ You can reply this way in channels, direct messages, group conversations and thr
 
 ## Files, images, videos and links {#files-images-and-links}
 
-Paste or drop files into the box, or use the paperclip. Files can be up to 25 MB. Images show in the conversation, and **videos** (MP4, WebM and QuickTime) play there once you press play; links get a **preview** with their title, description and picture, unless an admin turns previews off.
+Paste or drop files into the box, or use the paperclip; the × beside a file takes it out again. Files can be up to 25 MB. Images show in the conversation, and **videos** (MP4, WebM and QuickTime) play there once you press play; links get a **preview** with their title, description and picture, unless an admin turns previews off.
 
 Whether a video plays also depends on the browser: iPhones can record in HEVC, which some browsers don't know. The video then says so, and the button beside its name downloads it.
 

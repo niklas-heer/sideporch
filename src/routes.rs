@@ -162,7 +162,7 @@ async fn security_headers(request: Request, next: Next) -> Response {
     // Files bring a stricter policy of their own.
     headers.entry(header::CONTENT_SECURITY_POLICY).or_insert(
         HeaderValue::from_static(
-            "default-src 'self'; img-src 'self' https: http: data:; style-src 'self' 'unsafe-inline'; \
+            "default-src 'self'; img-src 'self' https: http: data: blob:; style-src 'self' 'unsafe-inline'; \
              script-src 'self'; connect-src 'self' https://api.klipy.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
         ),
     );

@@ -560,10 +560,15 @@
     return [...document.querySelectorAll(`li[id="m${id}"]`)];
   }
 
+  // Updates to messages that are being edited here, shown once that ends.
+  const heldBack = new WeakMap();
   function replaceMessage(id, html) {
     for (const current of messageCopies(id)) {
       // Leave a message alone while someone edits it here.
-      if (current.querySelector("form[data-edit]")) continue;
+      if (current.querySelector("form[data-edit]")) {
+        heldBack.set(current, html);
+        continue;
+      }
       const template = document.createElement("template");
       template.innerHTML = html.trim();
       const next = template.content.firstElementChild;
@@ -1396,7 +1401,7 @@
     const text = bar.querySelector("[data-reply-text]");
     const status = form.querySelector("[data-reply-status]");
     const thread = form.elements.parent_id?.value;
-    const key = `sideporch:reply:${form.action}:${thread ?? ""}`;
+    const key = `sideporch:reply:${app?.dataset.me}:${form.action}:${thread ?? ""}`;
     const scroller = document.getElementById(thread ? "thread-scroller" : "scroller");
     let current = null;
 
@@ -1407,8 +1412,8 @@
       author.textContent = next?.author ?? "";
       text.textContent = next?.text ?? "";
       bar.hidden = !next;
-      if (next) sessionStorage.setItem(key, JSON.stringify(next));
-      else sessionStorage.removeItem(key);
+      if (next) localStorage.setItem(key, JSON.stringify(next));
+      else localStorage.removeItem(key);
     };
     const lost = () => {
       show(null);
@@ -1510,7 +1515,7 @@
     } else {
       let kept = null;
       try {
-        kept = JSON.parse(sessionStorage.getItem(key));
+        kept = JSON.parse(localStorage.getItem(key));
       } catch {}
       show(kept?.id ? kept : null);
     }
@@ -1539,9 +1544,13 @@
     const error = form.querySelector("[data-composer-error]");
     const fileInput = form.querySelector("input[type=file]");
     const fileList = form.querySelector("[data-file-list]");
-    const draftKey = `sideporch:draft:${form.action}:${form.elements.parent_id?.value ?? ""}`;
+    const draftKey = `sideporch:draft:${app?.dataset.me}:${form.action}:${form.elements.parent_id?.value ?? ""}`;
     textarea.enterKeyHint = touch ? "enter" : "send";
-    textarea.value = sessionStorage.getItem(draftKey) ?? "";
+    textarea.value = localStorage.getItem(draftKey) ?? "";
+    const keepDraft = () => {
+      if (textarea.value) localStorage.setItem(draftKey, textarea.value);
+      else localStorage.removeItem(draftKey);
+    };
 
     const resize = () => {
       textarea.style.height = "auto";
@@ -1553,7 +1562,7 @@
     let pendingSend = null;
     textarea.addEventListener("input", () => {
       resize();
-      sessionStorage.setItem(draftKey, textarea.value);
+      keepDraft();
       const text = textarea.value.trim();
       const typing = text && !text.startsWith("/");
       const due = typing ? Date.now() - typingSent > 3000 : typingSent > 0;
@@ -1568,9 +1577,16 @@
         }));
       }
     });
+    const setFiles = (files) => {
+      const transfer = new DataTransfer();
+      for (const file of files) transfer.items.add(file);
+      fileInput.files = transfer.files;
+      showFiles();
+    };
     const showFiles = () => {
+      for (const preview of fileList.querySelectorAll("img")) URL.revokeObjectURL(preview.src);
       fileList.replaceChildren(
-        ...[...fileInput.files].map((file) => {
+        ...[...fileInput.files].map((file, index) => {
           const item = document.createElement("li");
           item.className = "flex items-center gap-1.5 rounded-md bg-screen px-2 py-0.5 dark:bg-night-2";
           if (file.type.startsWith("image/")) {
@@ -1580,7 +1596,20 @@
             preview.className = "h-8 w-8 rounded object-cover";
             item.append(preview);
           }
-          item.append(file.name);
+          const name = document.createElement("span");
+          name.className = "max-w-56 truncate";
+          name.textContent = file.name;
+          const remove = document.createElement("button");
+          remove.type = "button";
+          remove.className = "-mr-1 rounded px-1 text-muted hover:bg-white hover:text-ink dark:text-haint dark:hover:bg-night";
+          remove.title = "Remove";
+          remove.setAttribute("aria-label", `Remove ${file.name}`);
+          remove.textContent = "×";
+          remove.addEventListener("click", () => {
+            setFiles([...fileInput.files].filter((_, other) => other !== index));
+            (fileList.querySelectorAll("button")[index] ?? fileList.querySelector("li:last-child button") ?? textarea).focus();
+          });
+          item.append(name, remove);
           return item;
         }),
       );
@@ -1592,10 +1621,7 @@
     // Pasted or dropped files join the attachments.
     const addFiles = (files) => {
       if (!fileInput || files.length === 0) return false;
-      const transfer = new DataTransfer();
-      for (const file of [...fileInput.files, ...files]) transfer.items.add(file);
-      fileInput.files = transfer.files;
-      showFiles();
+      setFiles([...fileInput.files, ...files]);
       return true;
     };
     textarea.addEventListener("paste", (event) => {
@@ -1660,7 +1686,9 @@
       // files or what it answers change. Slash commands act when run, so they are not retried;
       // nor are scheduled sends, which keep no id to recognise a repeat by.
       const retried = !textarea.value.trim().startsWith("/") && !scheduled;
-      const signature = JSON.stringify([textarea.value, quoted, hasFiles ? [...fileInput.files].map((file) => [file.name, file.size, file.lastModified]) : []]);
+      const fileKey = (file) => JSON.stringify([file.name, file.size, file.lastModified]);
+      const sent = { text: textarea.value, files: fileInput ? [...fileInput.files].map(fileKey) : [] };
+      const signature = JSON.stringify([sent.text, quoted, sent.files]);
       if (pendingSend?.signature !== signature) pendingSend = { id: newSendId(), signature };
       const body = hasFiles ? new FormData(form) : new URLSearchParams(new FormData(form));
       if (retried) body.set("client_nonce", pendingSend.id);
@@ -1693,10 +1721,11 @@
           }
           scrollToEnd(scroller);
         }
-        textarea.value = "";
-        if (fileInput) fileInput.value = "";
-        if (fileList) showFiles();
-        sessionStorage.removeItem(draftKey);
+        // Only what was sent leaves the box: the next message may have
+        // been started, or a file added, while this one was on its way.
+        if (textarea.value.startsWith(sent.text)) textarea.value = textarea.value.slice(sent.text.length).trimStart();
+        if (fileInput) setFiles([...fileInput.files].filter((file) => !sent.files.includes(fileKey(file))));
+        keepDraft();
         resize();
         // The answer to a command leaves the reply for the message to come.
         if (posted || scheduled) replies.get(form).sent(quoted);
@@ -2200,6 +2229,8 @@
     const close = () => {
       form.remove();
       if (content) content.hidden = false;
+      const missed = heldBack.get(item);
+      if (missed) replaceMessage(item.dataset.messageId, missed);
     };
     if (content) {
       content.hidden = true;
