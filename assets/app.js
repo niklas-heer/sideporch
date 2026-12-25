@@ -211,7 +211,7 @@
   document.addEventListener(
     "keydown",
     (event) => {
-      if (event.key === "Tab") delete document.documentElement.dataset.pointer;
+      if (event.key === "Tab" || event.target.matches?.("li[data-message-id]")) delete document.documentElement.dataset.pointer;
     },
     true,
   );
@@ -347,15 +347,24 @@
     }
   }
 
-  // Places a server-rendered message in id order. A message already on the
+  // Places server-rendered messages in id order. A message already on the
   // page is left alone, so one that arrives both live and in a catch-up
   // appears once.
-  function appendMessage(list, html, scroller) {
+  function appendMessages(list, htmls, scroller) {
+    const follow = nearEnd(scroller);
+    const added = htmls.map((html) => placeMessage(list, html)).filter(Boolean);
+    if (added.length === 0) return;
+    markDays(scroller);
+    regroup(list);
+    keepTabStop(scroller);
+    if (follow) scrollToEnd(scroller);
+    announce(added);
+  }
+  function placeMessage(list, html) {
     const template = document.createElement("template");
     template.innerHTML = html.trim();
     const item = template.content.firstElementChild;
-    if (!item || document.getElementById(item.id)) return;
-    const follow = nearEnd(scroller);
+    if (!item || document.getElementById(item.id)) return null;
     localizeTimes(item);
     markOwnReactions(item);
     drawDiagrams(item);
@@ -367,9 +376,73 @@
     }
     if (before) before.after(item);
     else list.prepend(item);
-    markDays(scroller);
-    regroup(list);
-    if (follow) scrollToEnd(scroller);
+    return item;
+  }
+
+  // Tells a screen reader what others wrote in the open conversation.
+  // Several at once are only counted.
+  let announcer = null;
+  function announce(items) {
+    const others = items.filter((item) => item.dataset.user !== app?.dataset.me);
+    if (!announcer || others.length === 0) return;
+    const line = document.createElement("p");
+    if (others.length > 3) {
+      line.textContent = `${others.length} new messages`;
+    } else {
+      line.textContent = others
+        .map((item) => {
+          const said = item.querySelector("[data-body]")?.textContent.replace(/\s+/g, " ").trim().slice(0, 300);
+          return `${item.querySelector("[data-name]")?.textContent ?? "Someone"}: ${said || "shared something"}`;
+        })
+        .join("\n");
+    }
+    announcer.append(line);
+    while (announcer.children.length > 10) announcer.firstElementChild.remove();
+  }
+
+  // Each conversation is one stop for the Tab key: the message last focused
+  // with the arrow keys, or else the newest. From a message, Tab goes on to
+  // its links and toolbar.
+  function keepTabStop(scroller) {
+    if (!scroller) return;
+    const stops = scroller.querySelectorAll('li[data-message-id][tabindex="0"]');
+    if (stops.length === 1 && stops[0].contains(document.activeElement)) return;
+    for (const stop of stops) stop.removeAttribute("tabindex");
+    [...scroller.querySelectorAll("li[data-message-id]")].at(-1)?.setAttribute("tabindex", "0");
+  }
+  function focusMessage(scroller, item) {
+    for (const stop of scroller.querySelectorAll('li[data-message-id][tabindex="0"]')) stop.removeAttribute("tabindex");
+    item.tabIndex = 0;
+    item.focus({ preventScroll: true });
+    item.scrollIntoView({ block: "nearest" });
+  }
+  function setupMessageKeys(scroller) {
+    if (!scroller) return;
+    keepTabStop(scroller);
+    scroller.addEventListener("keydown", (event) => {
+      const item = event.target;
+      if (event.defaultPrevented || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
+      if (!item.matches?.("li[data-message-id]")) {
+        // Escape goes from a message's buttons back to the message.
+        const inside = event.key === "Escape" && !document.querySelector(":popover-open") && item.closest?.(".message-tools")?.closest("li[data-message-id]");
+        if (inside) {
+          event.preventDefault();
+          event.stopPropagation();
+          focusMessage(scroller, inside);
+        }
+        return;
+      }
+      const items = [...scroller.querySelectorAll("li[data-message-id]")];
+      const at = items.indexOf(item);
+      const next = { ArrowUp: items[at - 1], ArrowDown: items[at + 1], Home: items[0], End: items.at(-1) }[event.key];
+      if (next) {
+        event.preventDefault();
+        focusMessage(scroller, next);
+      } else if (event.key === "Enter") {
+        event.preventDefault();
+        item.querySelector(".message-tools [data-actions]")?.click();
+      }
+    });
   }
 
   // Reactions and polls are rendered once for everyone; mark the viewer's
@@ -512,7 +585,17 @@
       markOwnReactions(next);
       drawDiagrams(next);
       const videos = [...current.querySelectorAll("[data-video]")];
+      if (current.tabIndex === 0) next.tabIndex = 0;
+      // Focus stays on the message, or on the same part of it.
+      const parts = "a, button, summary, input, select";
+      const focused = current.contains(document.activeElement);
+      const part = [...current.querySelectorAll(parts)].indexOf(document.activeElement);
       current.replaceWith(next);
+      if (focused) {
+        const target = next.querySelectorAll(parts)[part] ?? next;
+        if (target === next) next.tabIndex = 0;
+        target.focus({ preventScroll: true });
+      }
       // The same player moves over, so a reaction or edit doesn't stop it.
       for (const video of videos) {
         const source = video.querySelector("video").getAttribute("src");
@@ -589,6 +672,7 @@
     }
     // A day whose only message this was loses its divider.
     markAllDays();
+    for (const id of ["scroller", "thread-scroller"]) keepTabStop(document.getElementById(id));
     if (event.parent_id !== null) updateReplyCount(event.parent_id, event.reply_count);
   }
 
@@ -723,13 +807,18 @@
     }
     if (event.parent_id === null) {
       const list = document.getElementById("messages");
-      const scroller = document.getElementById("scroller");
-      // A page of older messages doesn't lead up to this one.
-      if (list && !showsHistory()) appendMessage(list, event.html, scroller);
+      // A page of older messages doesn't lead up to this one, so its link to
+      // the newest says that there is more.
+      if (showsHistory()) {
+        const link = document.querySelector("[data-newest]");
+        if (link) link.textContent = "New messages: jump to the newest";
+      } else if (list) {
+        appendMessages(list, [event.html], document.getElementById("scroller"));
+      }
     } else {
       if (app.dataset.thread === String(event.parent_id)) {
         const list = document.getElementById("replies");
-        if (list) appendMessage(list, event.html, document.getElementById("thread-scroller"));
+        if (list) appendMessages(list, [event.html], document.getElementById("thread-scroller"));
       }
       updateReplyCount(event.parent_id, event.reply_count);
     }
@@ -1034,11 +1123,11 @@
 
     for (const message of refreshed.messages) replaceMessage(message.id, message.html);
     for (const id of refreshed.gone) removeMessage({ id, channel_id: Number(channel), parent_id: null, reply_count: null });
-    const scroller = document.getElementById("scroller");
-    for (const message of main.messages) appendMessage(list, message.html, scroller);
+    const htmls = (caught) => caught.messages.map((message) => message.html);
+    appendMessages(list, htmls(main), document.getElementById("scroller"));
     regroup(list);
     if (threadOpen) {
-      for (const message of inThread.messages) appendMessage(threadList, message.html, document.getElementById("thread-scroller"));
+      appendMessages(threadList, htmls(inThread), document.getElementById("thread-scroller"));
       regroup(threadList);
       // The thread page shows every reply, so its count is what is listed.
       updateReplyCount(Number(thread), [...threadList.children].filter((item) => item.dataset.messageId).length);
@@ -2247,6 +2336,8 @@
       ["↑", "Edit your last message (in an empty composer)"],
       ["Shift ↑ / ↓", "Pick a message to reply to (in an empty composer)"],
       ["Enter / Shift Enter", "Send / new line"],
+      ["Tab, then ↑ / ↓", "Move through the messages"],
+      ["Enter on a message", "Edit, pin, save, copy a link and more"],
       ["Escape", "Cancel a reply, or close the thread"],
       [`${mod} /`, "Show these shortcuts"],
     ];
@@ -2829,6 +2920,14 @@
   for (const id of ["messages", "replies"]) {
     const list = document.getElementById(id);
     if (list) regroup(list);
+  }
+  if (document.getElementById("messages")) {
+    announcer = document.createElement("div");
+    announcer.className = "sr-only";
+    announcer.setAttribute("role", "log");
+    announcer.setAttribute("aria-label", "New messages");
+    document.body.append(announcer);
+    for (const id of ["scroller", "thread-scroller"]) setupMessageKeys(document.getElementById(id));
   }
   // "Today" turns into "Yesterday" at midnight.
   if (document.getElementById("day-divider")) {

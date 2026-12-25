@@ -11,6 +11,8 @@ weight = 9
 | <kbd>Alt</kbd> <kbd>Shift</kbd> <kbd>↑</kbd> / <kbd>↓</kbd> | Previous or next unread channel |
 | <kbd>↑</kbd> | Edit your last message, in an empty message box |
 | <kbd>Shift</kbd> <kbd>↑</kbd> / <kbd>↓</kbd> | Pick a message to reply to, in an empty message box |
+| <kbd>Tab</kbd>, then <kbd>↑</kbd> / <kbd>↓</kbd> | Move through the messages of a conversation. <kbd>Tab</kbd> goes on to the message's links and buttons, <kbd>Esc</kbd> back to the message |
+| <kbd>Enter</kbd> on a message | Open its menu: edit, pin, save, copy a link and more |
 | <kbd>Enter</kbd> / <kbd>Shift</kbd> <kbd>Enter</kbd> | Send / new line |
 | <kbd>Esc</kbd> | Cancel a reply, or close the thread |
 | <kbd>⌘</kbd> <kbd>/</kbd> (<kbd>Ctrl</kbd> <kbd>/</kbd>) | Show all shortcuts |

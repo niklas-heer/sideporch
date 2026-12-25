@@ -148,11 +148,13 @@
    keyboard focus is inside it, and while a picker or menu it opened is
    open. app.js marks <html> with data-pointer while a pointer is in use,
    so the focus a click leaves in a message doesn't hold its toolbar open.
-   Without the script, focus always counts. */
+   Without the script, focus always counts, and the buttons are there to
+   focus: a message in a group may have nothing else that is. */
 .message-tools { display: none; }
 li:hover > .message-tools,
 html:not([data-pointer]) li:focus-within > .message-tools,
 .message-tools:has([aria-expanded="true"]) { display: flex; }
+html:not([data-script]) li:not(:hover, :focus-within) > .message-tools { display: flex; opacity: 0; pointer-events: none; }
 
 /* Without a message box in a conversation, there is nothing to reply with. */
 [data-no-reply] [data-reply] { display: none; }
