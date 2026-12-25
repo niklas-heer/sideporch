@@ -163,11 +163,24 @@ async fn command(args: Args) -> ExitCode {
         }
         Some(Command::Restore { archive, force }) => {
             return match sideporch::restore(archive, &args.data, *force) {
-                Ok(count) => {
+                Ok(restored) => {
                     println!(
-                        "Restored {count} files into {}. Start Sideporch with this data directory.",
+                        "Restored {} files into {}. Start Sideporch with this data directory.",
+                        restored.files,
                         args.data.display()
                     );
+                    if let Some(replaced) = restored.replaced {
+                        println!(
+                            "The database that was there is now {}. Delete it once you no longer need it.",
+                            replaced.display()
+                        );
+                    }
+                    if restored.missing > 0 {
+                        println!(
+                            "{} uploaded files that messages refer to are not in this backup or the data directory.",
+                            restored.missing
+                        );
+                    }
                     ExitCode::SUCCESS
                 }
                 Err(error) => {

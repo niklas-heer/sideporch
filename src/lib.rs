@@ -64,7 +64,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{ai::Ai, automations::Automations, db::Db, push::Push, realtime::Hub, secrets::Vault};
 pub use crate::{
-    backup::restore,
+    backup::{Restored, restore},
     data_dir::{DataDirLock, lock_data_dir, restrict_new_files},
     error::AppError as Error,
 };

@@ -803,6 +803,96 @@ async fn previews_never_reach_private_addresses() {
     );
 }
 
+/// Restoring over a database keeps it until the backup has proved whole,
+/// and even then moves it aside.
+#[tokio::test]
+async fn a_damaged_backup_replaces_nothing() {
+    let server = start().await;
+    let admin = admin(&server).await;
+    let general = home_channel(&admin).await;
+    admin
+        .upload(general, "The first backup", &[("a.txt", &[7_u8; 5000])])
+        .await;
+    let archive = admin
+        .get("/admin/backups/download?key=on")
+        .await
+        .bytes()
+        .await
+        .unwrap();
+    let scratch = tempfile::tempdir().unwrap();
+    let whole = scratch.path().join("whole.tar.gz");
+    std::fs::write(&whole, &archive).unwrap();
+    let data = scratch.path().join("data");
+    sideporch::restore(&whole, &data, false).unwrap();
+    let before = std::fs::read(data.join("sideporch.db")).unwrap();
+    let names = || {
+        let mut names: Vec<String> = std::fs::read_dir(&data)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    };
+    let listed = names();
+
+    // Cut short anywhere, one byte missing included, or a byte changed.
+    let mut flipped = archive.to_vec();
+    let middle = flipped.len() / 2;
+    flipped[middle] ^= 0x55;
+    let mut damaged: Vec<Vec<u8>> = [2, 10, 100]
+        .iter()
+        .map(|part| archive[..archive.len() - archive.len() / part].to_vec())
+        .collect();
+    damaged.push(archive[..archive.len() - 1].to_vec());
+    damaged.push(flipped);
+    damaged.push(b"not an archive".to_vec());
+    for bytes in damaged {
+        let file = scratch.path().join("damaged.tar.gz");
+        std::fs::write(&file, &bytes).unwrap();
+        assert!(sideporch::restore(&file, &data, true).is_err());
+        assert_eq!(std::fs::read(data.join("sideporch.db")).unwrap(), before);
+        assert_eq!(names(), listed, "nothing is left behind");
+    }
+    let empty = scratch.path().join("empty.db");
+    std::fs::write(&empty, "SQLite format 3\0 and then nonsense").unwrap();
+    assert!(sideporch::restore(&empty, &data, true).is_err());
+    assert_eq!(std::fs::read(data.join("sideporch.db")).unwrap(), before);
+
+    // A whole one replaces the database, which moves aside.
+    let done = sideporch::restore(&whole, &data, true).unwrap();
+    assert_eq!(std::fs::read(done.replaced.unwrap()).unwrap(), before);
+
+    // Nobody restores under a running server.
+    let _running = sideporch::lock_data_dir(&data).unwrap();
+    let error = sideporch::restore(&whole, &data, true).unwrap_err();
+    assert!(error.contains("already using"), "{error}");
+}
+
+/// A backup says when uploads are missing, and keeps the earlier ones that
+/// may still hold them.
+#[tokio::test]
+async fn an_incomplete_backup_keeps_earlier_ones() {
+    let server = start().await;
+    let admin = admin(&server).await;
+    let general = home_channel(&admin).await;
+    admin.upload(general, "", &[("a.txt", b"only here")]).await;
+    admin
+        .post(
+            "/admin/backups",
+            &[("every_hours", "24"), ("keep", "1"), ("dir", "backups")],
+        )
+        .await;
+    admin.post("/admin/backups/run", &[]).await;
+    std::fs::remove_dir_all(server.data_dir().join("files")).unwrap();
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    admin.post("/admin/backups/run", &[]).await;
+    let page = admin.page("/admin/backups").await;
+    assert!(page.contains("1 uploaded file"), "{page}");
+    let stored = std::fs::read_dir(server.data_dir().join("backups")).unwrap();
+    assert_eq!(stored.count(), 2);
+}
+
 #[tokio::test]
 async fn backups_download_schedule_and_restore() {
     let server = start().await;
@@ -841,7 +931,8 @@ async fn backups_download_schedule_and_restore() {
     // Restoring refuses a directory with a database, then fills an empty one.
     assert!(sideporch::restore(&file, server.data_dir(), false).is_err());
     let restored = scratch.path().join("data");
-    assert!(sideporch::restore(&file, &restored, false).unwrap() >= 3);
+    let done = sideporch::restore(&file, &restored, false).unwrap();
+    assert!(done.files >= 3 && done.replaced.is_none() && done.missing == 0);
     assert!(restored.join("secret.key").exists());
     let copy = common::start_with(|config| config.data_dir = restored.clone()).await;
     let mut ada = Browser::anonymous(&copy);
