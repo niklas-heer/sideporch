@@ -47,6 +47,8 @@ Each server size is a container with those CPU and memory limits, running the sa
 
 Near a size's limit, results vary from run to run. One step above each limit passed some runs and failed others: 4,400 people on half a CPU passed 2 of 4 runs, 8,000 on one CPU 4 of 5. The container runtime adds to that: in a check of 0.7.0 with 4,800 people on half a CPU, on the same Mac, two runs in [OrbStack](https://orbstack.dev/) were fast enough and three in Colima were not. The numbers here are the cautious side of that spread.
 
+Version 0.8.0 was compared with 0.7.8 in December 2026, on a different machine (Linux, 16 cores, each server limited to half a CPU and 512 MB, without a container). Both stayed within the limit in every one of three runs with 4,000 and with 4,800 people. At 4,000 they were equally fast; at 4,800, close to the limit, 0.8.0 took longer: messages arrived within half a second and pages within 0.7 seconds, for 95% of them, against 0.3 and 0.2 seconds. It used about 30 MB more memory. The numbers above are still those of 0.7.1.
+
 Until November 2026, this page gave 4,800, 9,600 and 12,800 or more, from one run per size around version 0.5.0. Repeated runs don't reach those. Part of the difference is the spread above; a small side-by-side check also found 0.7.0 slower than 0.5.0 near the limit, though with too few runs to be sure.
 
 To run it yourself:
