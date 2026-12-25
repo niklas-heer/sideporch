@@ -1059,7 +1059,8 @@ impl Db {
     }
 
     /// Runs `f` on a read-only connection, where it sees everything
-    /// committed so far. With the write-ahead log, reads there neither wait
+    /// committed so far, and nothing that is committed while it runs: all of
+    /// a page shows the same moment. With the write-ahead log, reads there neither wait
     /// for writes nor hold them up, so whatever only reads goes here.
     pub async fn read<T, F>(&self, f: F) -> AppResult<T>
     where
@@ -1076,7 +1077,10 @@ impl Db {
             // any more, such as after a browser gave up on the page.
             let _permit = permit;
             let conn = readers.take()?;
-            let result = f(&conn);
+            let result = conn
+                .unchecked_transaction()
+                .map_err(Into::into)
+                .and_then(|snapshot| f(&snapshot));
             readers.give_back(conn);
             result
         })
@@ -1454,6 +1458,31 @@ mod tests {
         assert_eq!(next_id(&conn, Numbered::Messages).unwrap(), 13);
         assert_eq!(next_id(&conn, Numbered::Channels).unwrap(), 5);
         assert_eq!(next_id(&conn, Numbered::Files).unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_read_sees_one_moment() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sideporch.db");
+        let db = Db::open(&path).unwrap();
+        let count = |conn: &Connection| -> i64 {
+            conn.query_row("SELECT COUNT(*) FROM settings", [], |row| row.get(0))
+                .unwrap()
+        };
+        let (before, after) = db
+            .read(move |conn| {
+                let before = count(conn);
+                connect(&path)?.execute(
+                    "INSERT INTO settings (key, value) VALUES ('test', 'meanwhile')",
+                    [],
+                )?;
+                Ok((before, count(conn)))
+            })
+            .await
+            .unwrap();
+        assert_eq!(before, after);
+        let later = db.read(move |conn| Ok(count(conn))).await.unwrap();
+        assert_eq!(later, before + 1);
     }
 
     #[tokio::test]
