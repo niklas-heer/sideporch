@@ -76,7 +76,7 @@ async fn since(
     let thread = query.thread;
     let caught = state
         .db
-        .call(move |conn| {
+        .read(move |conn| {
             store::channel_for(conn, channel_id, user_id)?.ok_or(AppError::NotFound)?;
             if let Some(root) = thread {
                 store::message(conn, root)?
@@ -138,7 +138,7 @@ async fn refresh(
     let user_id = user.id;
     let refreshed = state
         .db
-        .call(move |conn| {
+        .read(move |conn| {
             store::channel_for(conn, channel_id, user_id)?.ok_or(AppError::NotFound)?;
             let found = store::messages_in(conn, channel_id, &input.ids)?;
             let gone = input

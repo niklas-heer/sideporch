@@ -932,6 +932,18 @@ CREATE INDEX push_subscriptions_session ON push_subscriptions (session);
 CREATE INDEX push_subscriptions_user ON push_subscriptions (user_id);
 ",
     ),
+    Migration::Sql(
+        r"
+-- What every page and message looks up. The newest message of a channel
+-- needs an index without the thread in the middle.
+CREATE INDEX messages_by_channel_id ON messages (channel_id, id);
+CREATE INDEX messages_by_user_id ON messages (user_id, id);
+CREATE INDEX reactions_by_user ON reactions (user_id, emoji, created_at);
+CREATE INDEX users_by_avatar ON users (avatar_file_id) WHERE avatar_file_id IS NOT NULL;
+CREATE INDEX users_admins ON users (id) WHERE is_admin = 1;
+CREATE INDEX custom_emoji_by_file ON custom_emoji (file_id);
+",
+    ),
 ];
 
 /// Recreates the search index with prefix indexes, which make the prefix
@@ -955,12 +967,49 @@ pub fn schema_version() -> i64 {
 }
 
 /// The `SQLite` database. rusqlite is synchronous, so every query runs on
-/// Tokio's blocking pool behind one connection, and a second, read-only
-/// one for long reads that shouldn't hold up everything else.
+/// Tokio's blocking pool: writes behind one connection, and reads on a few
+/// read-only ones, which neither wait for writes nor hold them up.
 #[derive(Clone)]
 pub struct Db {
     conn: Arc<Mutex<Connection>>,
-    reader: Arc<Mutex<Connection>>,
+    readers: Arc<Readers>,
+}
+
+/// Read-only connections, opened when more reads run at once than before.
+struct Readers {
+    path: PathBuf,
+    /// One permit per connection that may exist.
+    free: tokio::sync::Semaphore,
+    idle: Mutex<Vec<Connection>>,
+}
+
+impl Readers {
+    fn new(path: &Path) -> Self {
+        let count = std::thread::available_parallelism()
+            .map_or(4, std::num::NonZero::get)
+            .clamp(2, 6);
+        Self {
+            path: path.to_owned(),
+            free: tokio::sync::Semaphore::new(count),
+            idle: Mutex::default(),
+        }
+    }
+
+    /// A connection nobody uses; the caller holds a permit.
+    fn take(&self) -> AppResult<Connection> {
+        let idle = self
+            .idle
+            .lock()
+            .map_err(|_| AppError::internal("database lock poisoned"))?
+            .pop();
+        idle.map_or_else(|| connect_reader(&self.path), Ok)
+    }
+
+    fn give_back(&self, conn: Connection) {
+        if let Ok(mut idle) = self.idle.lock() {
+            idle.push(conn);
+        }
+    }
 }
 
 impl Db {
@@ -983,24 +1032,30 @@ impl Db {
         migrate(&mut conn, schema_version())?;
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
-            reader: Arc::new(Mutex::new(connect_reader(path)?)),
+            readers: Arc::new(Readers::new(path)),
         })
     }
 
-    /// Runs `f` on the read-only connection. With the write-ahead log,
-    /// reads there neither wait for writes nor hold them up, so heavy
-    /// reports such as statistics go here.
+    /// Runs `f` on a read-only connection, where it sees everything
+    /// committed so far. With the write-ahead log, reads there neither wait
+    /// for writes nor hold them up, so whatever only reads goes here.
     pub async fn read<T, F>(&self, f: F) -> AppResult<T>
     where
         F: FnOnce(&Connection) -> AppResult<T> + Send + 'static,
         T: Send + 'static,
     {
-        let conn = Arc::clone(&self.reader);
+        let _permit = self
+            .readers
+            .free
+            .acquire()
+            .await
+            .map_err(AppError::internal)?;
+        let readers = Arc::clone(&self.readers);
         tokio::task::spawn_blocking(move || {
-            let guard = conn
-                .lock()
-                .map_err(|_| AppError::internal("database lock poisoned"))?;
-            f(&guard)
+            let conn = readers.take()?;
+            let result = f(&conn);
+            readers.give_back(conn);
+            result
         })
         .await
         .map_err(AppError::internal)?
@@ -1033,6 +1088,8 @@ pub fn connect(path: &Path) -> AppResult<Connection> {
     conn.pragma_update(None, "synchronous", "NORMAL")?;
     conn.pragma_update(None, "foreign_keys", "ON")?;
     conn.pragma_update(None, "busy_timeout", 5000)?;
+    // 16 MB of pages, up from 2 MB.
+    conn.pragma_update(None, "cache_size", -16_000)?;
     Ok(conn)
 }
 
@@ -1099,14 +1156,17 @@ fn is_writable_dir(dir: &Path) -> bool {
     true
 }
 
-/// A read-only connection next to the one [`connect`] opens.
-/// A connection that can't change anything.
+/// A connection that can't change anything, next to the one [`connect`]
+/// opens.
 pub fn connect_reader(path: &Path) -> AppResult<Connection> {
     let conn = Connection::open_with_flags(
         path,
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )?;
     conn.pragma_update(None, "busy_timeout", 5000)?;
+    conn.pragma_update(None, "cache_size", -8_000)?;
+    // Sorting a page of results needs little memory, and no file.
+    conn.pragma_update(None, "temp_store", "MEMORY")?;
     Ok(conn)
 }
 

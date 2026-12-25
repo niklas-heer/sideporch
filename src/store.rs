@@ -1535,9 +1535,10 @@ pub fn channel_messages(
     limit: u32,
 ) -> AppResult<Vec<Message>> {
     let mut statement = conn.prepare(&format!(
-        "{MESSAGE_SELECT} WHERE m.channel_id = ?1 AND m.parent_id IS NULL AND (?2 IS NULL OR m.id < ?2)
+        "{MESSAGE_SELECT} WHERE m.channel_id = ?1 AND m.parent_id IS NULL AND m.id < ?2
          ORDER BY m.id DESC LIMIT ?3"
     ))?;
+    let before = before.unwrap_or(i64::MAX);
     let mut messages = statement
         .query_map(params![channel_id, before, limit], message_from_row)?
         .collect::<Result<Vec<_>, _>>()?;
@@ -3253,24 +3254,31 @@ pub fn recipients(
     } else {
         mentioned_names(&text)
     };
-    let names = serde_json::to_string(&names).map_err(crate::error::AppError::internal)?;
-    // Muted and left channels only reach people mentioned by name.
-    let mut statement = conn.prepare(
-        "SELECT u.id, lower(u.username), COALESCE(p.muted OR p.hidden, 0) FROM users u
-         LEFT JOIN channel_prefs p ON p.user_id = u.id AND p.channel_id = ?1
-         WHERE u.deactivated_at IS NULL
-           AND (?2 OR lower(u.username) IN (SELECT value FROM json_each(?3)))",
-    )?;
-    for user in statement.query_map(params![message.channel_id, everyone, names], |row| {
-        Ok((
-            row.get::<_, i64>(0)?,
-            row.get::<_, String>(1)?,
-            row.get::<_, bool>(2)?,
-        ))
-    })? {
-        let (id, username, quiet) = user?;
-        if (everyone && !quiet && !direct) || mentions(&text, &username) {
-            mentioned.push(id);
+    if everyone || !names.is_empty() {
+        let names = serde_json::to_string(&names).map_err(crate::error::AppError::internal)?;
+        // Usernames compare without case, so the names find them by index.
+        let who = if everyone {
+            "?2 = ?2"
+        } else {
+            "u.username IN (SELECT value FROM json_each(?2))"
+        };
+        // Muted and left channels only reach people mentioned by name.
+        let mut statement = conn.prepare(&format!(
+            "SELECT u.id, lower(u.username), COALESCE(p.muted OR p.hidden, 0) FROM users u
+             LEFT JOIN channel_prefs p ON p.user_id = u.id AND p.channel_id = ?1
+             WHERE u.deactivated_at IS NULL AND {who}"
+        ))?;
+        for user in statement.query_map(params![message.channel_id, names], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, bool>(2)?,
+            ))
+        })? {
+            let (id, username, quiet) = user?;
+            if (everyone && !quiet && !direct) || mentions(&text, &username) {
+                mentioned.push(id);
+            }
         }
     }
     let mut quoted = Vec::new();

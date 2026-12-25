@@ -23,7 +23,7 @@ use std::{
 use axum::{
     extract::{
         State,
-        ws::{CloseFrame, Message as WsMessage, WebSocket, WebSocketUpgrade},
+        ws::{CloseFrame, Message as WsMessage, Utf8Bytes, WebSocket, WebSocketUpgrade},
     },
     http::HeaderMap,
     response::{IntoResponse, Response},
@@ -131,9 +131,9 @@ struct Envelope {
     audience: Option<Vec<i64>>,
     channel_id: i64,
     /// The event in full, for browsers showing the channel.
-    json: String,
+    json: Utf8Bytes,
     /// For new messages: the short notice for everyone else.
-    notice: Option<String>,
+    notice: Option<Utf8Bytes>,
     /// Who the message mentions or answers; they always get the notice.
     activity: Vec<i64>,
     /// Who wrote it; their other browsers need no notice.
@@ -294,8 +294,8 @@ impl Hub {
             Ok(json) => drop(self.sender.send(Arc::new(Signal::Event(Envelope {
                 audience,
                 channel_id: event.channel_id(),
-                json,
-                notice,
+                json: json.into(),
+                notice: notice.map(Utf8Bytes::from),
                 activity,
                 author,
                 everywhere,
@@ -357,7 +357,7 @@ impl Viewer {
     }
 
     /// The text to send for `envelope`, if any.
-    fn pick<'a>(&mut self, user_id: i64, envelope: &'a Envelope) -> Option<&'a str> {
+    fn pick<'a>(&mut self, user_id: i64, envelope: &'a Envelope) -> Option<&'a Utf8Bytes> {
         if envelope
             .audience
             .as_ref()
@@ -368,7 +368,7 @@ impl Viewer {
         if envelope.everywhere || self.channel == Some(envelope.channel_id) {
             return Some(&envelope.json);
         }
-        let notice = envelope.notice.as_deref()?;
+        let notice = envelope.notice.as_ref()?;
         if envelope.author == Some(user_id) {
             return None;
         }
@@ -440,7 +440,7 @@ async fn still_welcome(state: &AppState, opened: &Opened) -> bool {
     let (user_id, session) = (opened.user_id, opened.session.clone());
     state
         .db
-        .call(move |conn| auth::session_open(conn, &session, user_id))
+        .read(move |conn| auth::session_open(conn, &session, user_id))
         .await
         .unwrap_or(true)
 }
@@ -460,7 +460,7 @@ async fn serve(socket: WebSocket, state: AppState, opened: Opened) {
                 Ok(signal) => match &*signal {
                     Signal::Event(envelope) => {
                         if let Some(text) = viewer.pick(user_id, envelope)
-                            && sink.send(WsMessage::Text(text.to_owned().into())).await.is_err()
+                            && sink.send(WsMessage::Text(text.clone())).await.is_err()
                         {
                             break;
                         }
@@ -558,7 +558,7 @@ async fn announce_typing(
 ) {
     let found = state
         .db
-        .call(move |conn| {
+        .read(move |conn| {
             let Some(channel) = store::channel_for(conn, channel_id, user_id)? else {
                 return Ok(None);
             };
@@ -598,6 +598,14 @@ async fn save_timezone(state: &AppState, user_id: i64, name: String) {
     let Ok(name) = crate::later::valid_zone(&name) else {
         return;
     };
+    // Every page says it; it hardly ever changes.
+    let known = state
+        .db
+        .read(move |conn| store::user_timezone(conn, user_id))
+        .await;
+    if known.is_ok_and(|known| known == name) {
+        return;
+    }
     let saved = state
         .db
         .call(move |conn| store::set_user_timezone(conn, user_id, &name))

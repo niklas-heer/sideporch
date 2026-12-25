@@ -214,17 +214,49 @@ impl CurrentUser {
 pub async fn lookup_session(state: &AppState, token: String) -> AppResult<Option<CurrentUser>> {
     let token_hash = hash_token(&token);
     let now = now_ms();
+    let hash = token_hash.clone();
+    let found = state
+        .db
+        .read(move |conn| load_session(conn, &hash, now))
+        .await?;
+    let Some((user, last_visit)) = found else {
+        return Ok(None);
+    };
+    if last_visit == today(now) {
+        return Ok(Some(user));
+    }
+    // The first request of the day counts as a visit, which can raise a
+    // trust level.
     state
         .db
         .call(move |conn| {
-            let found = conn
+            crate::community::record_visit(conn, user.id, now)?;
+            Ok(load_session(conn, &token_hash, now)?.map(|(user, _)| user))
+        })
+        .await
+}
+
+fn today(now: i64) -> String {
+    now.checked_div(crate::community::DAY_MS)
+        .unwrap_or(0)
+        .to_string()
+}
+
+/// The person a session belongs to, and the day of their last visit.
+fn load_session(
+    conn: &rusqlite::Connection,
+    token_hash: &[u8],
+    now: i64,
+) -> AppResult<Option<(CurrentUser, String)>> {
+    let found = conn
                 .query_row(
                     "SELECT u.id, u.display_name, u.is_admin, u.theme, u.appearance, u.avatar_file_id,
                          COALESCE((SELECT value FROM settings WHERE key = 'appearance.theme'), ''),
                          COALESCE((SELECT value FROM settings WHERE key = 'appearance.mode'), ''),
                          u.last_visit_day, u.muted_until,
                          COALESCE((SELECT value FROM settings WHERE key = 'speech.voice_model'), '') != '',
-                         COALESCE((SELECT value FROM settings WHERE key = 'speech.dictation_model'), '') != ''
+                         COALESCE((SELECT value FROM settings WHERE key = 'speech.dictation_model'), '') != '',
+                         u.trust_level
                      FROM sessions s JOIN users u ON u.id = s.user_id
                      WHERE s.token_hash = ?1 AND s.expires_at > ?2 AND u.deactivated_at IS NULL",
                     params![token_hash, now],
@@ -241,7 +273,7 @@ pub async fn lookup_session(state: &AppState, token: String) -> AppResult<Option
                                     &row.get::<_, String>(7)?,
                                 ),
                                 avatar: row.get(5)?,
-                                trust_level: 0,
+                                trust_level: row.get(12)?,
                                 grants: crate::community::Grants::default(),
                                 timed_out_until: row
                                     .get::<_, Option<i64>>(9)?
@@ -257,27 +289,16 @@ pub async fn lookup_session(state: &AppState, token: String) -> AppResult<Option
                     },
                 )
                 .optional()?;
-            let Some((mut user, last_visit)) = found else {
-                return Ok(None);
-            };
-            if last_visit != now.checked_div(crate::community::DAY_MS).unwrap_or(0).to_string() {
-                crate::community::record_visit(conn, user.id, now)?;
-            }
-            user.trust_level = conn.query_row(
-                "SELECT trust_level FROM users WHERE id = ?1",
-                [user.id],
-                |row| row.get(0),
-            )?;
-            user.grants =
-                crate::community::grants(conn, user.id, user.is_admin, user.trust_level)?;
-            let policy = crate::security::Policy::load(conn)?;
-            if policy.require != crate::security::Requirement::None {
-                user.must_secure =
-                    policy.needs_more(user.is_admin, crate::security::factors(conn, user.id)?);
-            }
-            Ok(Some(user))
-        })
-        .await
+    let Some((mut user, last_visit)) = found else {
+        return Ok(None);
+    };
+    user.grants = crate::community::grants(conn, user.id, user.is_admin, user.trust_level)?;
+    let policy = crate::security::Policy::load(conn)?;
+    if policy.require != crate::security::Requirement::None {
+        user.must_secure =
+            policy.needs_more(user.is_admin, crate::security::factors(conn, user.id)?);
+    }
+    Ok(Some((user, last_visit)))
 }
 
 /// Signs one session out. Its push subscription goes with it (see db.rs).

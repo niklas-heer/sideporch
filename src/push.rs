@@ -200,7 +200,7 @@ pub fn notify(state: &AppState, message: &Message, targets: Vec<i64>) {
 async fn deliver(state: &AppState, targets: Vec<i64>, payload: &Payload) -> AppResult<()> {
     let (subscriptions, unread) = state
         .db
-        .call(move |conn| {
+        .read(move |conn| {
             // Pauses and quiet hours drop the push itself; nothing is queued.
             let now = crate::now_ms();
             let mut awake = Vec::with_capacity(targets.len());
@@ -211,10 +211,15 @@ async fn deliver(state: &AppState, targets: Vec<i64>, payload: &Payload) -> AppR
             }
             let targets = awake;
             let subscriptions = store::push_subscriptions(conn, &targets)?;
-            let unread = targets
-                .iter()
-                .map(|user| Ok((*user, store::unread_count(conn, *user)?)))
-                .collect::<AppResult<std::collections::HashMap<i64, usize>>>()?;
+            // Only people with a device to tell.
+            let mut unread = std::collections::HashMap::new();
+            for subscription in &subscriptions {
+                if let std::collections::hash_map::Entry::Vacant(entry) =
+                    unread.entry(subscription.user_id)
+                {
+                    entry.insert(store::unread_count(conn, subscription.user_id)?);
+                }
+            }
             Ok((subscriptions, unread))
         })
         .await?;

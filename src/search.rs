@@ -27,6 +27,8 @@ pub mod query;
 use query::{Day, Has, Is, Query};
 
 pub const PAGE: usize = 30;
+/// Messages the search box offers while someone types.
+const QUICK_MESSAGES: usize = 5;
 /// Relevance halves for a message this old.
 const RECENCY_HALF_MS: f64 = 90.0 * 24.0 * 60.0 * 60.0 * 1000.0;
 
@@ -75,6 +77,21 @@ pub struct Results {
     pub notices: Vec<String>,
     /// When the words matched nothing: the corrected search, shown instead.
     pub corrected: Option<String>,
+}
+
+impl Results {
+    const fn empty(sort: Sort, page: usize) -> Self {
+        Self {
+            hits: Vec::new(),
+            more: false,
+            sort,
+            page,
+            people: Vec::new(),
+            channels: Vec::new(),
+            notices: Vec::new(),
+            corrected: None,
+        }
+    }
 }
 
 /// Filters resolved against the database.
@@ -201,17 +218,22 @@ fn filters(sql: &mut Sql, query: &Query, resolved: &Resolved, zone: &jiff::tz::T
     }
     let list =
         |ids: &[i64]| Value::Text(serde_json::to_string(ids).unwrap_or_else(|_| "[]".to_owned()));
-    if !resolved.authors.is_empty() {
-        let authors = sql.bind(list(&resolved.authors));
-        sql.and(format!(
-            "m.user_id IN (SELECT value FROM json_each({authors}))"
-        ));
-    }
-    if !resolved.channels.is_empty() {
-        let channels = sql.bind(list(&resolved.channels));
-        sql.and(format!(
-            "m.channel_id IN (SELECT value FROM json_each({channels}))"
-        ));
+    for (column, ids) in [
+        ("m.user_id", &resolved.authors),
+        ("m.channel_id", &resolved.channels),
+    ] {
+        match ids.as_slice() {
+            [] => {}
+            // One id lets SQLite walk an index from the newest message back.
+            [id] => {
+                let id = sql.bind(Value::Integer(*id));
+                sql.and(format!("{column} = {id}"));
+            }
+            ids => {
+                let ids = sql.bind(list(ids));
+                sql.and(format!("{column} IN (SELECT value FROM json_each({ids}))"));
+            }
+        }
     }
     for has in &query.has {
         sql.and(match has {
@@ -251,15 +273,14 @@ fn filters(sql: &mut Sql, query: &Query, resolved: &Resolved, zone: &jiff::tz::T
     }
 }
 
-/// Runs a message search. Returns one more hit than a page when there are
-/// more.
+/// Runs a message search and returns the hits in `window`.
 fn messages(
     conn: &Connection,
     user_id: i64,
     query: &Query,
     resolved: &Resolved,
     sort: Sort,
-    offset: usize,
+    window: std::ops::Range<usize>,
     now: i64,
 ) -> AppResult<Vec<Hit>> {
     let zone = crate::later::zone(&store::user_timezone(conn, user_id)?);
@@ -280,7 +301,8 @@ fn messages(
     filters(&mut sql, query, resolved, &zone);
     let (join, snippet, order) = if fts.is_some() {
         let order = match sort {
-            Sort::Newest => "m.id DESC".to_owned(),
+            // The index's own order, so it stops after a page.
+            Sort::Newest => "messages_fts.rowid DESC".to_owned(),
             Sort::Relevance => {
                 let now = sql.bind(Value::Integer(now));
                 format!(
@@ -296,10 +318,8 @@ fn messages(
     } else {
         ("", "substr(m.body, 1, 300)", "m.id DESC".to_owned())
     };
-    let limit = sql.bind(Value::Integer(
-        i64::try_from(PAGE.saturating_add(1)).unwrap_or(31),
-    ));
-    let skip = sql.bind(Value::Integer(i64::try_from(offset).unwrap_or(0)));
+    let limit = sql.bind(Value::Integer(i64::try_from(window.len()).unwrap_or(31)));
+    let skip = sql.bind(Value::Integer(i64::try_from(window.start).unwrap_or(0)));
     let statement = format!(
         "{} JOIN channels c ON c.id = m.channel_id {join}
          WHERE {} ORDER BY {order} LIMIT {limit} OFFSET {skip}",
@@ -384,6 +404,79 @@ fn named(conn: &Connection, user_id: i64, text: &str) -> AppResult<(Vec<Named>, 
     Ok((people, channels))
 }
 
+/// What the search box offers while someone types: places and people, and
+/// the newest messages. Typing runs one per pause, so unlike a full search
+/// it doesn't rank every match.
+fn quick(conn: &Connection, user_id: i64, text: &str) -> AppResult<Results> {
+    let today = crate::later::now_for(conn, user_id)?.date();
+    let query = query::parse(text, today);
+    let mut results = Results::empty(Sort::Newest, 0);
+    if query.is_empty() {
+        return Ok(results);
+    }
+    let resolved = resolve(conn, user_id, &query, &mut results.notices);
+    if resolved.impossible {
+        return Ok(results);
+    }
+    results.hits = messages(
+        conn,
+        user_id,
+        &query,
+        &resolved,
+        Sort::Newest,
+        0..QUICK_MESSAGES,
+        0,
+    )?;
+    add_named(conn, user_id, &query, &mut results)?;
+    if results.hits.is_empty()
+        && results.people.is_empty()
+        && results.channels.is_empty()
+        && let Some(fixed) = corrected(conn, &query)?
+    {
+        results.hits = messages(
+            conn,
+            user_id,
+            &fixed,
+            &resolved,
+            Sort::Newest,
+            0..QUICK_MESSAGES,
+            0,
+        )?;
+        results.corrected = (!results.hits.is_empty()).then(|| fixed.words_text());
+    }
+    Ok(results)
+}
+
+/// `query` with its unknown words replaced by known ones close to them, if
+/// there are any.
+fn corrected(conn: &Connection, query: &Query) -> AppResult<Option<Query>> {
+    let mut fixed = query.clone();
+    for word in query.words() {
+        if let Some(better) = correction(conn, word)? {
+            fixed = fixed.replacing(word, &better);
+        }
+    }
+    Ok((fixed != *query).then_some(fixed))
+}
+
+/// Adds the people and channels whose names contain the query's words.
+fn add_named(
+    conn: &Connection,
+    user_id: i64,
+    query: &Query,
+    results: &mut Results,
+) -> AppResult<()> {
+    if query.has_words() && !query.has_filters() {
+        let words = query.words_text();
+        if words.chars().count() >= 2 && !words.contains('"') {
+            let (people, channels) = named(conn, user_id, &words)?;
+            results.people = people;
+            results.channels = channels;
+        }
+    }
+    Ok(())
+}
+
 /// A known word close to `word`, when `word` itself matches nothing:
 /// the most frequent one within one edit (two for longer words).
 fn correction(conn: &Connection, word: &str) -> AppResult<Option<String>> {
@@ -442,16 +535,8 @@ pub fn run(
             Sort::Newest
         }
     });
-    let mut results = Results {
-        hits: Vec::new(),
-        more: false,
-        sort,
-        page,
-        people: Vec::new(),
-        channels: Vec::new(),
-        notices: query.problems.clone(),
-        corrected: None,
-    };
+    let mut results = Results::empty(sort, page);
+    results.notices.clone_from(&query.problems);
     if query.is_empty() {
         return Ok(results);
     }
@@ -460,31 +545,21 @@ pub fn run(
         return Ok(results);
     }
     let offset = page.saturating_mul(PAGE);
-    let mut hits = messages(conn, user_id, &query, &resolved, sort, offset, now)?;
-    if hits.is_empty() && page == 0 && query.has_words() {
-        let mut fixed = query.clone();
-        for word in query.words() {
-            if let Some(better) = correction(conn, word)? {
-                fixed = fixed.replacing(word, &better);
-            }
-        }
-        if fixed != query {
-            hits = messages(conn, user_id, &fixed, &resolved, sort, offset, now)?;
-            if !hits.is_empty() {
-                results.corrected = Some(fixed.words_text());
-            }
-        }
+    // One more than a page tells whether there are more.
+    let window = offset..offset.saturating_add(PAGE).saturating_add(1);
+    let mut hits = messages(conn, user_id, &query, &resolved, sort, window.clone(), now)?;
+    if hits.is_empty()
+        && page == 0
+        && let Some(fixed) = corrected(conn, &query)?
+    {
+        hits = messages(conn, user_id, &fixed, &resolved, sort, window, now)?;
+        results.corrected = (!hits.is_empty()).then(|| fixed.words_text());
     }
     results.more = hits.len() > PAGE;
     hits.truncate(PAGE);
     results.hits = hits;
-    if page == 0 && query.has_words() && !query.has_filters() {
-        let words = query.words_text();
-        if words.chars().count() >= 2 && !words.contains('"') {
-            let (people, channels) = named(conn, user_id, &words)?;
-            results.people = people;
-            results.channels = channels;
-        }
+    if page == 0 {
+        add_named(conn, user_id, &query, &mut results)?;
     }
     Ok(results)
 }
@@ -510,7 +585,7 @@ pub async fn search(
     let now = crate::now_ms();
     let results = state
         .db
-        .call(move |conn| run(conn, user_id, &owned, sort, page, now))
+        .read(move |conn| run(conn, user_id, &owned, sort, page, now))
         .await?;
     let sidebar = shell_data(&state, user.id).await?;
     let shell = views::Shell {
@@ -532,10 +607,9 @@ pub async fn suggest(
     if text.chars().count() < 2 {
         return Ok(Json(serde_json::json!({ "items": [] })));
     }
-    let now = crate::now_ms();
     let results = state
         .db
-        .call(move |conn| run(conn, user_id, &text, None, 0, now))
+        .read(move |conn| quick(conn, user_id, &text))
         .await?;
     let named = results.channels.iter().chain(&results.people).map(|named| {
         serde_json::json!({
@@ -545,7 +619,7 @@ pub async fn suggest(
             "kind": if named.person { "person" } else { "channel" },
         })
     });
-    let messages = results.hits.iter().take(5).map(|hit| {
+    let messages = results.hits.iter().map(|hit| {
         serde_json::json!({
             "href": crate::routes::message_href(&hit.message),
             "label": views::search::plain_snippet(&hit.snippet),

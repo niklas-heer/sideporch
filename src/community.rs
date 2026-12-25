@@ -307,8 +307,8 @@ pub fn level_up(conn: &Connection, user_id: i64) -> AppResult<Option<(u8, Vec<&'
         [user_id],
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
+    // Set with their first visit; see `record_visit`.
     let Some(noticed) = noticed else {
-        notice_level(conn, user_id)?;
         return Ok(None);
     };
     if level <= noticed {
@@ -476,6 +476,11 @@ pub fn record_visit(conn: &Connection, user_id: i64, now: i64) -> AppResult<()> 
         params![today, user_id],
     )?;
     if counted > 0 {
+        // The level someone starts with is no news to them.
+        conn.execute(
+            "UPDATE users SET level_noticed = trust_level WHERE id = ?1 AND level_noticed IS NULL",
+            [user_id],
+        )?;
         refresh(conn, user_id, now)?;
     }
     Ok(())

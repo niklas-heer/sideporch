@@ -424,7 +424,7 @@ pub async fn download(
     let user_id = user.id;
     let file = state
         .db
-        .call(move |conn| store::readable_file(conn, file_id, user_id))
+        .read(move |conn| store::readable_file(conn, file_id, user_id))
         .await?
         .ok_or(AppError::NotFound)?;
     let inline = is_image(&file.mime) || is_video(&file.mime);

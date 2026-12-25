@@ -233,7 +233,7 @@ pub async fn shell_data(state: &AppState, user_id: i64) -> AppResult<store::Side
     let updates = std::sync::Arc::clone(&state.updates);
     state
         .db
-        .call(move |conn| sidebar_with_update(conn, &updates, user_id))
+        .read(move |conn| sidebar_with_update(conn, &updates, user_id))
         .await
 }
 
@@ -930,6 +930,32 @@ async fn thread(
     render_channel(&state, &user, channel_id, query, Some(message_id)).await
 }
 
+/// Marks a channel read up to its newest message, if the page shows that,
+/// and the open thread, for someone who may see them.
+fn mark_opened(
+    conn: &rusqlite::Connection,
+    user_id: i64,
+    channel_id: i64,
+    query: &HistoryQuery,
+    thread: Option<i64>,
+) -> AppResult<()> {
+    store::channel_for(conn, channel_id, user_id)?.ok_or(AppError::NotFound)?;
+    if let Some(root_id) = thread {
+        store::message(conn, root_id)?
+            .filter(|root| root.channel_id == channel_id && root.parent_id.is_none())
+            .ok_or(AppError::NotFound)?;
+        store::mark_thread_read(conn, user_id, root_id)?;
+    }
+    let past = query.before.is_some() || query.around.is_some();
+    if past && history(conn, channel_id, query)?.newer {
+        return Ok(());
+    }
+    if let Some(latest) = store::latest_message_id(conn, channel_id)? {
+        store::mark_read(conn, user_id, channel_id, latest)?;
+    }
+    Ok(())
+}
+
 async fn render_channel(
     state: &AppState,
     user: &CurrentUser,
@@ -940,9 +966,18 @@ async fn render_channel(
     let user_id = user.id;
     let vault = std::sync::Arc::clone(&state.vault);
     let updates = std::sync::Arc::clone(&state.updates);
-    let (channel, history, reply, thread, sidebar, ctx) = state
+    // Opening a page marks what it shows as read. That is the only write, so
+    // the rest runs where it doesn't hold up anyone's messages.
+    let query = state
         .db
         .call(move |conn| {
+            mark_opened(conn, user_id, channel_id, &query, thread)?;
+            Ok(query)
+        })
+        .await?;
+    let (channel, history, reply, thread, sidebar, ctx) = state
+        .db
+        .read(move |conn| {
             let channel =
                 store::channel_for(conn, channel_id, user_id)?.ok_or(AppError::NotFound)?;
             let history = history(conn, channel_id, &query)?;
@@ -958,16 +993,10 @@ async fn render_channel(
                         .filter(|root| root.channel_id == channel_id && root.parent_id.is_none())
                         .ok_or(AppError::NotFound)?;
                     let replies = store::replies(conn, root_id)?;
-                    store::mark_thread_read(conn, user_id, root_id)?;
                     Some((root, replies))
                 }
                 None => None,
             };
-            if !history.newer
-                && let Some(latest) = store::latest_message_id(conn, channel_id)?
-            {
-                store::mark_read(conn, user_id, channel_id, latest)?;
-            }
             let sidebar = sidebar_with_update(conn, &updates, user_id)?;
             let ctx = store::render_context(conn)?;
             let favorites = store::picker_emoji(conn, user_id)?;
