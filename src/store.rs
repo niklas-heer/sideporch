@@ -3212,38 +3212,9 @@ pub struct Recipients {
     pub direct: bool,
 }
 
-/// Works out who hears about `message`. Only people who can read the
-/// channel are included, and never the sender.
-pub fn recipients(
-    conn: &Connection,
-    message: &Message,
-    sender: Option<i64>,
-) -> AppResult<Recipients> {
-    let members = audience(conn, message.channel_id)?;
-    let readers: Option<std::collections::HashSet<i64>> = members
-        .as_ref()
-        .map(|members| members.iter().copied().collect());
-    let direct = members.is_some()
-        && conn.query_row(
-            "SELECT kind = 'dm' FROM channels WHERE id = ?1",
-            [message.channel_id],
-            |row| row.get::<_, bool>(0),
-        )?;
-    let mut thread = Vec::new();
-    if let Some(parent) = message.parent_id {
-        // Everyone who wrote in the thread or follows it, except people who
-        // explicitly unfollowed it.
-        let mut statement = conn.prepare(
-            "SELECT user_id FROM messages
-             WHERE (id = ?1 OR parent_id = ?1) AND user_id IS NOT NULL
-               AND user_id NOT IN (SELECT user_id FROM thread_follows WHERE root_message_id = ?1 AND following = 0)
-             UNION
-             SELECT user_id FROM thread_follows WHERE root_message_id = ?1 AND following = 1",
-        )?;
-        for user in statement.query_map([parent], |row| row.get::<_, i64>(0))? {
-            thread.push(user?);
-        }
-    }
+/// The people `message` mentions by name, or with `@channel` or `@here`,
+/// which don't reach into channels someone muted or left.
+fn mentioned_people(conn: &Connection, message: &Message, direct: bool) -> AppResult<Vec<i64>> {
     let text = message.body.to_lowercase();
     let everyone = mentions(&text, "channel") || mentions(&text, "here");
     let mut mentioned = Vec::new();
@@ -3281,6 +3252,42 @@ pub fn recipients(
             }
         }
     }
+    Ok(mentioned)
+}
+
+/// Works out who hears about `message`. Only people who can read the
+/// channel are included, and never the sender.
+pub fn recipients(
+    conn: &Connection,
+    message: &Message,
+    sender: Option<i64>,
+) -> AppResult<Recipients> {
+    let members = audience(conn, message.channel_id)?;
+    let readers: Option<std::collections::HashSet<i64>> = members
+        .as_ref()
+        .map(|members| members.iter().copied().collect());
+    let direct = members.is_some()
+        && conn.query_row(
+            "SELECT kind = 'dm' FROM channels WHERE id = ?1",
+            [message.channel_id],
+            |row| row.get::<_, bool>(0),
+        )?;
+    let mut thread = Vec::new();
+    if let Some(parent) = message.parent_id {
+        // Everyone who wrote in the thread or follows it, except people who
+        // explicitly unfollowed it.
+        let mut statement = conn.prepare(
+            "SELECT user_id FROM messages
+             WHERE (id = ?1 OR parent_id = ?1) AND user_id IS NOT NULL
+               AND user_id NOT IN (SELECT user_id FROM thread_follows WHERE root_message_id = ?1 AND following = 0)
+             UNION
+             SELECT user_id FROM thread_follows WHERE root_message_id = ?1 AND following = 1",
+        )?;
+        for user in statement.query_map([parent], |row| row.get::<_, i64>(0))? {
+            thread.push(user?);
+        }
+    }
+    let mut mentioned = mentioned_people(conn, message, direct)?;
     let mut quoted = Vec::new();
     if let Some(Quote::Message(original)) = &message.quote {
         // Like `@channel`, a reply doesn't reach into a channel its reader
