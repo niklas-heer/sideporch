@@ -320,6 +320,15 @@ async fn open_federation(
     Ok(federation)
 }
 
+/// Opens the database, after a restore that was cut short is undone: the
+/// database it was replacing may not be in place.
+fn open_database(data_dir: &std::path::Path, path: &std::path::Path) -> Result<Db, Error> {
+    if backup::restore::undo_interrupted(data_dir).map_err(Error::internal)? {
+        tracing::warn!("a restore was cut short; the data from before it is back in place");
+    }
+    Db::open(path)
+}
+
 impl Sideporch {
     /// Opens (or creates) the instance in `config.data_dir`.
     ///
@@ -330,7 +339,7 @@ impl Sideporch {
         let cloudflare = cloudflare_access(&config)?.map(Arc::new);
         data_dir::prepare(&config.data_dir).map_err(Error::internal)?;
         let db_path = config.data_dir.join("sideporch.db");
-        let db = Db::open(&db_path)?;
+        let db = open_database(&config.data_dir, &db_path)?;
         // Backups may be outside the data directory, where only the
         // database says.
         let backup = db.call(|conn| backup::Settings::load(conn)).await?;

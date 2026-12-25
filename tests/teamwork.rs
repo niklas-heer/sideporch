@@ -932,6 +932,70 @@ async fn an_incomplete_backup_keeps_earlier_ones() {
     assert_eq!(stored.count(), 2);
 }
 
+/// The path of the only upload in a data directory.
+fn only_upload(data: &std::path::Path) -> std::path::PathBuf {
+    let only = |path: &std::path::Path| {
+        let mut entries = std::fs::read_dir(path).unwrap().flatten();
+        let path = entries.next().unwrap().path();
+        assert!(entries.next().is_none());
+        path
+    };
+    only(&only(&data.join("files")))
+}
+
+/// A damaged upload stays out of the backup, which says so, and doesn't
+/// keep the rest from being restored.
+#[tokio::test]
+async fn a_damaged_upload_costs_no_backup() {
+    let server = start().await;
+    let admin = admin(&server).await;
+    let general = home_channel(&admin).await;
+    admin.upload(general, "", &[("a.txt", b"only here")]).await;
+    let backups = [("every_hours", "24"), ("keep", "1"), ("dir", "backups")];
+    admin.post("/admin/backups", &backups).await;
+    admin.post("/admin/backups/run", &[]).await;
+    std::fs::write(only_upload(server.data_dir()), b"only herf").unwrap();
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    admin.post("/admin/backups/run", &[]).await;
+
+    let page = admin.page("/admin/backups").await;
+    assert!(page.contains("or damaged"), "{page}");
+    let mut stored: Vec<_> = std::fs::read_dir(server.data_dir().join("backups"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    stored.sort();
+    assert_eq!(stored.len(), 2, "the good one stays");
+    let scratch = tempfile::tempdir().unwrap();
+    let data = scratch.path().join("data");
+    let newest = sideporch::restore(&stored[1], &data, false).unwrap();
+    assert_eq!(newest.missing, 1);
+    // The earlier backup still has it.
+    let earlier = sideporch::restore(&stored[0], &data, true).unwrap();
+    assert_eq!(earlier.missing, 0);
+    assert_eq!(std::fs::read(only_upload(&data)).unwrap(), b"only here");
+
+    // With a key Sideporch can't read, it wouldn't start.
+    let before = std::fs::read(data.join("sideporch.db")).unwrap();
+    let bad = scratch.path().join("bad-key.tar.gz");
+    let mut archive = tar::Builder::new(flate2::write::GzEncoder::new(
+        std::fs::File::create(&bad).unwrap(),
+        flate2::Compression::fast(),
+    ));
+    archive
+        .append_path_with_name(data.join("sideporch.db"), "sideporch.db")
+        .unwrap();
+    let mut header = tar::Header::new_gnu();
+    header.set_size(1);
+    archive
+        .append_data(&mut header, "secret.key", &b"x"[..])
+        .unwrap();
+    archive.into_inner().unwrap().finish().unwrap();
+    let error = sideporch::restore(&bad, &data, true).unwrap_err();
+    assert!(error.contains("key"), "{error}");
+    assert_eq!(std::fs::read(data.join("sideporch.db")).unwrap(), before);
+}
+
 #[tokio::test]
 async fn backups_download_schedule_and_restore() {
     let server = start().await;

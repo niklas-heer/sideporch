@@ -24,7 +24,7 @@ On the same page, let Sideporch write backups by itself:
 - **How many to keep**: the newest 1 to 100; 7 by default. Older ones are removed.
 - Whether to include `secret.key`. Without it, a restored server can't read stored secrets; keep the key somewhere else then.
 
-The page shows when the last backup ran, and any error. If an uploaded file is missing from the data directory, the backup is still written, the page says so, and no older backup is removed, since it may still hold the file.
+The page shows when the last backup ran, and any error. If an uploaded file is missing from the data directory or damaged, the backup is still written without it, the page says so, and no older backup is removed, since it may still hold the file.
 
 {{<shot name="backups" alt="Admin, Backups: a Download backup button, and a daily schedule that keeps the newest 7 backups in the backups directory, including the secret key." caption="A download button, and backups written every day." />}}
 
@@ -45,7 +45,7 @@ sudo chown -R sideporch:sideporch /var/lib/sideporch
 sudo systemctl start sideporch
 ```
 
-To replace a database that is already there, add `--force`. Sideporch unpacks and checks the whole archive first, so a damaged one changes nothing. The database that was there moves to `replaced/` in the data directory; delete it once you're happy with the restored one. The same command restores the copies Sideporch keeps [before each upgrade](@/docs/get-started/update.md#go-back-to-the-version-before).
+To replace a database that is already there, add `--force`. Sideporch unpacks and checks the whole archive first, so a damaged one changes nothing. If the restore is cut short, by a power cut for example, everything is back as it was at the next start. The database that was there moves to `replaced/` in the data directory; delete it once you're happy with the restored one. The same command restores the copies Sideporch keeps [before each upgrade](@/docs/get-started/update.md#go-back-to-the-version-before).
 
 ## Other ways
 

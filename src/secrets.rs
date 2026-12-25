@@ -45,6 +45,14 @@ fn random<const N: usize>() -> AppResult<[u8; N]> {
     Ok(bytes)
 }
 
+/// The key in the text of a key file.
+pub fn key_from(text: &str) -> Result<[u8; 32], &'static str> {
+    Base64UrlUnpadded::decode_vec(text.trim())
+        .map_err(|_| "secret.key is not valid")?
+        .try_into()
+        .map_err(|_| "secret.key has the wrong length")
+}
+
 impl Vault {
     /// Opens the vault with the key from the environment, or from the data
     /// directory's key file, creating that file on first use.
@@ -55,13 +63,7 @@ impl Vault {
         } else {
             let path = data_dir.join(KEY_FILE);
             match std::fs::read_to_string(&path) {
-                Ok(text) => {
-                    let bytes = Base64UrlUnpadded::decode_vec(text.trim())
-                        .map_err(|_| AppError::internal("secret.key is not valid"))?;
-                    bytes
-                        .try_into()
-                        .map_err(|_| AppError::internal("secret.key has the wrong length"))?
-                }
+                Ok(text) => key_from(&text).map_err(AppError::internal)?,
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                     let key = random::<32>()?;
                     crate::write_private(&path, &Base64UrlUnpadded::encode_string(&key))

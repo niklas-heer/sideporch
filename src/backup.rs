@@ -6,7 +6,7 @@
 //! browser or let Sideporch write them to a directory on a schedule, keeping
 //! the newest few. `sideporch restore` unpacks one into a data directory.
 
-mod restore;
+pub mod restore;
 
 use std::{
     collections::BTreeSet,
@@ -19,8 +19,12 @@ use flate2::{Compression, write::GzEncoder};
 use rusqlite::Connection;
 
 pub use self::restore::{Restored, restore};
+use sha2::{Digest as _, Sha256};
+
 use crate::{
-    AppState, data_dir, db,
+    AppState,
+    blobs::hex,
+    data_dir, db,
     error::{AppError, AppResult},
     now_ms, store,
 };
@@ -166,7 +170,8 @@ fn referenced_files(conn: &Connection) -> AppResult<BTreeSet<String>> {
 }
 
 /// Packs a database snapshot, every upload it refers to and optionally the
-/// key into `out`. Returns the uploads that aren't on disk. Blocks.
+/// key into `out`. Returns the uploads that aren't on disk, or whose
+/// contents changed there, which aren't packed. Blocks.
 fn pack(
     snapshot: &Path,
     data_dir: &Path,
@@ -186,11 +191,26 @@ fn pack(
         let name = Path::new("files")
             .join(hash.get(..2).unwrap_or("00"))
             .join(&hash);
-        match archive.append_path_with_name(data_dir.join(&name), &name) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => missing.push(hash),
+        // Uploads are small enough to hold, and checking the very bytes
+        // that are packed leaves no gap.
+        let bytes = match std::fs::read(data_dir.join(&name)) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                missing.push(hash);
+                continue;
+            }
             Err(error) => return Err(AppError::internal(error)),
+        };
+        if hex(&Sha256::digest(&bytes)) != hash {
+            missing.push(hash);
+            continue;
         }
+        let mut header = tar::Header::new_gnu();
+        header.set_size(u64::try_from(bytes.len()).unwrap_or(u64::MAX));
+        header.set_mode(0o600);
+        archive
+            .append_data(&mut header, &name, bytes.as_slice())
+            .map_err(AppError::internal)?;
     }
     let key = data_dir.join(KEY_FILE);
     if include_key && key.is_file() {
@@ -207,7 +227,7 @@ fn pack(
 }
 
 /// Makes a complete archive at `path`. Returns how many uploads are lost:
-/// messages refer to them, but they are not on disk.
+/// messages refer to them, but they are gone from the disk or damaged.
 pub async fn write_to(state: &AppState, path: PathBuf, include_key: bool) -> AppResult<usize> {
     let data_dir = state.data_dir.clone();
     let missing = tokio::task::spawn_blocking(move || {
@@ -277,7 +297,7 @@ pub async fn run_scheduled(state: &AppState) -> AppResult<()> {
         if missing > 0 {
             // Earlier backups may still hold them.
             return Err(AppError::bad_request(format!(
-                "The backup {name} was written, but {missing} uploaded {} missing from the data directory. Earlier backups may still have what is missing, so none were removed.",
+                "The backup {name} was written, but {missing} uploaded {} missing from the data directory or damaged. Earlier backups may still have what is missing, so none were removed.",
                 if missing == 1 { "file is" } else { "files are" }
             )));
         }
