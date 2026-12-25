@@ -28,7 +28,7 @@ Or choose **Remind me** in any message's menu to be reminded of that message. Re
 
 ## Send later
 
-The clock next to **Send** schedules a message for later instead of sending it now. **Scheduled** lists what's waiting to go out; change your mind there and cancel.
+The clock next to **Send** schedules a message for later instead of sending it now. **Scheduled** lists what's waiting to go out; change your mind there and cancel. If a message can't be sent when its time comes, for example because the thread was deleted or you left the channel, it comes back to you as a message from Sideporch, with your text in it.
 
 ## Notifications
 

@@ -20,6 +20,8 @@ use crate::{
 
 /// How often the background task looks for due work.
 const TICK: Duration = Duration::from_secs(5);
+/// How long after a fault delivery is tried again.
+const RETRY_MS: i64 = 60_000;
 /// Where a day starts, for `tomorrow` and weekdays without a time.
 const MORNING: i8 = 9;
 
@@ -242,56 +244,128 @@ pub fn start(state: AppState) {
     });
 }
 
-/// Sends everything that is due.
+/// Sends everything that is due. Each reminder and message is deleted only
+/// once it is delivered, so a crash or a full disk loses none of them.
 pub async fn deliver_due(state: &AppState) -> AppResult<()> {
+    // The background task and "Send now" must not deliver the same one twice.
+    static DELIVERING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _turn = DELIVERING.lock().await;
     let now = now_ms();
-    let (reminders, scheduled) = state
-        .db
-        .call(move |conn| store::take_due(conn, now))
-        .await?;
+    let retry_at = now.saturating_add(RETRY_MS);
+    let (reminders, scheduled) = state.db.call(move |conn| store::due(conn, now)).await?;
     for message in scheduled {
-        let user_id = message.user_id;
-        let channel_id = message.channel_id;
-        let parent_id = message.parent_id;
-        let allowed = state
+        let (user_id, id) = (message.user_id, message.id);
+        let sent = send_scheduled(state, message).await;
+        if let Err(error) = &sent {
+            tracing::warn!(?error, "could not send a scheduled message; trying again");
+        }
+        state
             .db
-            .call(move |conn| {
-                Ok(store::channel_for(conn, channel_id, user_id)?
-                    .is_some_and(|channel| channel.may_write(parent_id.is_some()))
-                    && store::user(conn, user_id)?.is_some_and(|user| !user.deactivated))
+            .call(move |conn| match sent {
+                Ok(()) => store::delete_scheduled(conn, user_id, id),
+                Err(_) => store::postpone_scheduled(conn, id, retry_at),
             })
             .await?;
-        if !allowed {
-            continue;
-        }
-        let draft = Draft {
-            channel_id,
-            parent_id: message.parent_id,
-            sender: Sender::User(user_id),
-            body: message.body,
-            attachments: Vec::new(),
-            files: Vec::new(),
-            gif: None,
-            poll: None,
-            buttons: Vec::new(),
-            client_nonce: None,
-            quote: message.quote.map(Answering::Earlier),
-        };
-        if let Err(error) = messages::post(state, draft).await {
-            tracing::warn!(?error, "could not send a scheduled message");
-        }
     }
     for reminder in reminders {
-        if let Err(error) = send_reminder(state, &reminder).await {
-            tracing::warn!(?error, "could not send a reminder");
+        let (user_id, id) = (reminder.user_id, reminder.id);
+        let sent = send_reminder(state, &reminder).await;
+        if let Err(error) = &sent {
+            tracing::warn!(?error, "could not send a reminder; trying again");
         }
+        state
+            .db
+            .call(move |conn| match sent {
+                Ok(()) => store::delete_reminder(conn, user_id, id),
+                Err(_) => store::postpone_reminder(conn, id, retry_at),
+            })
+            .await?;
     }
     Ok(())
 }
 
+/// Posts a scheduled message. If its conversation no longer takes it, the
+/// writer gets the text back in their notes to self.
+///
+/// Fails only for faults on this server, after which it can be tried again.
+async fn send_scheduled(state: &AppState, message: store::Scheduled) -> AppResult<()> {
+    let user_id = message.user_id;
+    let channel_id = message.channel_id;
+    let parent_id = message.parent_id;
+    let (active, channel) = state
+        .db
+        .call(move |conn| {
+            Ok((
+                store::user(conn, user_id)?.is_some_and(|user| !user.deactivated),
+                store::channel_for(conn, channel_id, user_id)?,
+            ))
+        })
+        .await?;
+    if !active {
+        return Ok(());
+    }
+    let refused = match channel {
+        None => "the conversation is gone, or you are no longer in it".to_owned(),
+        Some(channel) if !channel.may_write(parent_id.is_some()) => {
+            "you can't write there anymore".to_owned()
+        }
+        Some(_) => {
+            let draft = Draft {
+                channel_id,
+                parent_id,
+                sender: Sender::User(user_id),
+                body: message.body.clone(),
+                attachments: Vec::new(),
+                files: Vec::new(),
+                gif: None,
+                poll: None,
+                buttons: Vec::new(),
+                // Had it been posted just before a crash, this finds it.
+                client_nonce: Some(format!("scheduled-{}-{}", message.id, message.created_at)),
+                quote: message.quote.map(Answering::Earlier),
+            };
+            match messages::post(state, draft).await {
+                Ok(_) => return Ok(()),
+                Err(AppError::NotFound | AppError::Gone(_)) => {
+                    "the thread it answers was deleted".to_owned()
+                }
+                Err(AppError::Forbidden) => "you can't write there anymore".to_owned(),
+                Err(AppError::BadRequest(reason)) => reason,
+                Err(error @ AppError::Internal(_)) => return Err(error),
+            }
+        }
+    };
+    let body = format!(
+        "A message you scheduled was not sent: {}\n\nThis is what it said:\n\n{}",
+        refused.trim_end_matches('.'),
+        message.body
+    );
+    note_to_self(state, user_id, "Scheduled", ":calendar:", body).await
+}
+
 /// Posts a reminder in the person's notes to self.
 async fn send_reminder(state: &AppState, reminder: &store::Reminder) -> AppResult<()> {
-    let user_id = reminder.user_id;
+    let body = reminder.link.as_ref().map_or_else(
+        || format!(":alarm_clock: Reminder: {}", reminder.text),
+        |link| {
+            format!(
+                ":alarm_clock: Reminder: {}\n\n[See the message]({link})",
+                reminder.text
+            )
+        },
+    );
+    note_to_self(state, reminder.user_id, "Reminder", ":alarm_clock:", body).await
+}
+
+/// Posts in someone's conversation with themselves, unless their account is
+/// deactivated.
+async fn note_to_self(
+    state: &AppState,
+    user_id: i64,
+    name: &str,
+    icon: &str,
+    body: String,
+) -> AppResult<()> {
     let now = now_ms();
     let channel_id = state
         .db
@@ -305,23 +379,14 @@ async fn send_reminder(state: &AppState, reminder: &store::Reminder) -> AppResul
     let Some(channel_id) = channel_id else {
         return Ok(());
     };
-    let body = reminder.link.as_ref().map_or_else(
-        || format!(":alarm_clock: Reminder: {}", reminder.text),
-        |link| {
-            format!(
-                ":alarm_clock: Reminder: {}\n\n[See the message]({link})",
-                reminder.text
-            )
-        },
-    );
     messages::post(
         state,
         Draft {
             channel_id,
             parent_id: None,
             sender: Sender::Bot {
-                name: "Reminder".to_owned(),
-                icon: Some(":alarm_clock:".to_owned()),
+                name: name.to_owned(),
+                icon: Some(icon.to_owned()),
             },
             body,
             attachments: Vec::new(),

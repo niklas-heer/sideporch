@@ -900,6 +900,29 @@ CREATE TRIGGER files_used_ids AFTER DELETE ON files BEGIN
 END;
 ",
     ),
+    Migration::Sql(
+        r"
+-- A scheduled message outlives the thread or channel it was meant for, so
+-- its writer gets the text back when it can't be sent (see later.rs).
+CREATE TABLE scheduled_messages_kept (
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    channel_id INTEGER NOT NULL,
+    parent_id INTEGER,
+    body TEXT NOT NULL,
+    send_at INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    quotes INTEGER NOT NULL DEFAULT 0,
+    quoted_id INTEGER REFERENCES messages(id) ON DELETE SET NULL
+);
+INSERT INTO scheduled_messages_kept (id, user_id, channel_id, parent_id, body, send_at, created_at, quotes, quoted_id)
+    SELECT id, user_id, channel_id, parent_id, body, send_at, created_at, quotes, quoted_id FROM scheduled_messages;
+DROP TABLE scheduled_messages;
+ALTER TABLE scheduled_messages_kept RENAME TO scheduled_messages;
+CREATE INDEX scheduled_messages_due ON scheduled_messages (send_at);
+CREATE INDEX scheduled_by_quoted ON scheduled_messages (quoted_id) WHERE quoted_id IS NOT NULL;
+",
+    ),
 ];
 
 /// Recreates the search index with prefix indexes, which make the prefix

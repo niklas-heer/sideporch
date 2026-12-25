@@ -2317,6 +2317,7 @@ pub struct Scheduled {
     pub parent_id: Option<i64>,
     pub body: String,
     pub send_at: i64,
+    pub created_at: i64,
     /// The message it answers, if any.
     pub quote: Option<Quoting>,
 }
@@ -2351,7 +2352,8 @@ pub fn add_scheduled(conn: &Connection, new: &NewScheduled<'_>, now: i64) -> App
 
 const SCHEDULED_SELECT: &str =
     "SELECT id, user_id, channel_id, parent_id, body, send_at, quotes,
-        (SELECT q.id FROM messages q WHERE q.id = scheduled_messages.quoted_id AND q.deleted_at IS NULL)
+        (SELECT q.id FROM messages q WHERE q.id = scheduled_messages.quoted_id AND q.deleted_at IS NULL),
+        created_at
      FROM scheduled_messages";
 
 fn scheduled_from_row(row: &Row<'_>) -> rusqlite::Result<Scheduled> {
@@ -2363,6 +2365,7 @@ fn scheduled_from_row(row: &Row<'_>) -> rusqlite::Result<Scheduled> {
         body: row.get(4)?,
         send_at: row.get(5)?,
         quote: Quoting::from_columns(row.get(6)?, row.get(7)?),
+        created_at: row.get(8)?,
     })
 }
 
@@ -2400,27 +2403,40 @@ pub fn send_scheduled_now(conn: &Connection, user_id: i64, id: i64, now: i64) ->
     Ok(())
 }
 
-/// Removes and returns every reminder and scheduled message that is due.
-pub fn take_due(conn: &mut Connection, now: i64) -> AppResult<(Vec<Reminder>, Vec<Scheduled>)> {
-    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-    let reminders = {
-        let mut statement = tx.prepare(&format!(
+/// Every reminder and scheduled message that is due. Each stays until it
+/// is delivered.
+pub fn due(conn: &Connection, now: i64) -> AppResult<(Vec<Reminder>, Vec<Scheduled>)> {
+    let reminders = conn
+        .prepare(&format!(
             "{REMINDER_SELECT} WHERE r.remind_at <= ?1 ORDER BY r.remind_at"
-        ))?;
-        let rows = statement.query_map([now], reminder_from_row)?;
-        rows.collect::<Result<Vec<_>, _>>()?
-    };
-    let scheduled = {
-        let mut statement = tx.prepare(&format!(
+        ))?
+        .query_map([now], reminder_from_row)?
+        .collect::<Result<Vec<_>, _>>()?;
+    let scheduled = conn
+        .prepare(&format!(
             "{SCHEDULED_SELECT} WHERE send_at <= ?1 ORDER BY send_at, id"
-        ))?;
-        let rows = statement.query_map([now], scheduled_from_row)?;
-        rows.collect::<Result<Vec<_>, _>>()?
-    };
-    tx.execute("DELETE FROM reminders WHERE remind_at <= ?1", [now])?;
-    tx.execute("DELETE FROM scheduled_messages WHERE send_at <= ?1", [now])?;
-    tx.commit()?;
+        ))?
+        .query_map([now], scheduled_from_row)?
+        .collect::<Result<Vec<_>, _>>()?;
     Ok((reminders, scheduled))
+}
+
+/// Tries a due scheduled message again at `at`, after a fault here.
+pub fn postpone_scheduled(conn: &Connection, id: i64, at: i64) -> AppResult<()> {
+    conn.execute(
+        "UPDATE scheduled_messages SET send_at = ?1 WHERE id = ?2",
+        params![at, id],
+    )?;
+    Ok(())
+}
+
+/// Tries a due reminder again at `at`, after a fault here.
+pub fn postpone_reminder(conn: &Connection, id: i64, at: i64) -> AppResult<()> {
+    conn.execute(
+        "UPDATE reminders SET remind_at = ?1 WHERE id = ?2",
+        params![at, id],
+    )?;
+    Ok(())
 }
 
 // Invites

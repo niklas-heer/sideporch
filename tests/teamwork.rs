@@ -598,6 +598,45 @@ async fn typing_in_a_direct_message_reaches_the_other_person_anywhere() {
     assert!(away.next_event(Duration::from_millis(500)).await.is_none());
 }
 
+/// A scheduled answer to a conversation that was deleted meanwhile comes
+/// back to its writer instead of vanishing.
+#[tokio::test]
+async fn a_scheduled_message_without_a_conversation_comes_back() {
+    let server = start().await;
+    let admin = admin(&server).await;
+    let general = home_channel(&admin).await;
+    let mo = invite(&server, &admin, "Mo Member", "mo").await;
+    admin.send(general, "Who paints the porch?", None).await;
+    let root = last_message_id(&admin.page(&format!("/c/{general}")).await);
+    fetch_post(
+        &mo,
+        &format!("/c/{general}/messages"),
+        &[
+            ("body", "I can do it on Sunday"),
+            ("parent_id", &root.to_string()),
+            ("send_at", "tomorrow at 8:00"),
+        ],
+    )
+    .await;
+    admin
+        .post(&format!("/c/{general}/m/{root}/delete"), &[])
+        .await;
+    let page = mo.page("/scheduled").await;
+    assert!(page.contains("I can do it on Sunday"), "{page}");
+    let id = between(&page, "/scheduled/", "/send").to_owned();
+    mo.post(&format!("/scheduled/{id}/send"), &[]).await;
+    let page = mo.page("/scheduled").await;
+    assert!(page.contains("Nothing scheduled"), "{page}");
+    let home = mo.page("/activity").await;
+    let notes = between(&home, "data-me=\"", "\"").to_owned();
+    let notes = mo.get(&format!("/dm/{notes}")).await;
+    let page = mo.page(&common::location(&notes)).await;
+    assert!(
+        page.contains("was not sent") && page.contains("I can do it on Sunday"),
+        "{page}"
+    );
+}
+
 #[tokio::test]
 async fn reminders_and_scheduled_messages_arrive_later() {
     let server = start().await;
