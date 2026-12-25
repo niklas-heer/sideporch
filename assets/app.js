@@ -5,6 +5,7 @@
 
 (() => {
   const app = document.getElementById("app");
+  document.documentElement.dataset.script = "";
   // Touch keyboards: Enter makes a new line instead of sending.
   const touch = matchMedia("(pointer: coarse)").matches;
   const GROUP_WINDOW_MS = 5 * 60 * 1000;
@@ -330,8 +331,10 @@
     for (const item of list.children) {
       // Day dividers sit between the messages.
       if (item.dataset.messageId === undefined) continue;
+      // A quote belongs right under its author's name.
       const grouped =
         previous !== null &&
+        item.dataset.quotes === undefined &&
         previous.dataset.author === item.dataset.author &&
         Number(item.dataset.created) - Number(previous.dataset.created) < GROUP_WINDOW_MS &&
         dayOf(Number(item.dataset.created)) === dayOf(Number(previous.dataset.created));
@@ -425,12 +428,16 @@
     if (!form) return;
     event.preventDefault();
     const error = form.querySelector("[data-poll-error]");
+    const body = new URLSearchParams(new FormData(form));
+    const reply = replies.get(composerFor(form.elements.parent_id?.value));
+    body.set("quote_id", reply?.id() ?? "");
     const response = await fetch(form.action, {
       method: "POST",
       headers: { "x-sideporch-fetch": "1" },
-      body: new URLSearchParams(new FormData(form)),
+      body,
     }).catch(() => null);
     if (response?.ok) {
+      reply?.sent(body.get("quote_id"));
       form.reset();
       error.classList.add("hidden");
       form.closest("[popover]")?.hidePopover();
@@ -488,7 +495,11 @@
       if (current.dataset.compact !== undefined) next.dataset.compact = "";
       // Saved is personal, and live updates are rendered for everyone.
       if (current.dataset.saved !== undefined) next.dataset.saved = "";
-      if (current.closest("aside") && !current.closest("#replies")) next.querySelector("[data-reply-count]")?.remove();
+      if (current.closest("aside") && !current.closest("#replies")) {
+        next.querySelector("[data-reply-count]")?.remove();
+        next.querySelector("[data-open-thread]")?.remove();
+      }
+      if (current.dataset.found !== undefined) next.dataset.found = "";
       // What the reader opened stays open, like a poll's "How the votes moved".
       const fresh = next.querySelectorAll("details");
       current.querySelectorAll("details").forEach((details, index) => {
@@ -507,6 +518,46 @@
     }
   }
 
+  // Shows what the replies quoting message `id` say now: its new text, or
+  // that it was deleted.
+  function replaceQuotes(id, html) {
+    if (!html) return;
+    const template = document.createElement("template");
+    template.innerHTML = html.trim();
+    for (const current of document.querySelectorAll(`[data-quote="${id}"]`)) {
+      current.replaceWith(template.content.firstElementChild.cloneNode(true));
+    }
+  }
+
+  // Scrolls to a message and marks it for a moment. A mark that doesn't
+  // move, so it also works for people who turned animations off.
+  let foundTimer = 0;
+  function showFound(item, { block = "center", stay = false } = {}) {
+    clearTimeout(foundTimer);
+    for (const other of document.querySelectorAll("li[data-found]")) delete other.dataset.found;
+    if (!item) return;
+    item.dataset.found = "";
+    item.scrollIntoView({ block });
+    // By id: a live update may have replaced the element meanwhile.
+    if (!stay) foundTimer = setTimeout(() => messageCopies(item.dataset.messageId).forEach((copy) => delete copy.dataset.found), 3000);
+  }
+
+  // A quote goes to its original when that is on the page. Otherwise the
+  // link opens the conversation around it.
+  document.addEventListener("click", (event) => {
+    const link = event.target.closest?.("a[data-quote]");
+    if (!link || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const target = link.closest("#scroller, #thread-scroller")?.querySelector(`li[id="m${link.dataset.quote}"]`);
+    if (!target) return;
+    event.preventDefault();
+    showFound(target);
+    // From the keyboard or a screen reader, reading goes on from there.
+    if (event.detail === 0) {
+      target.tabIndex = -1;
+      target.focus({ preventScroll: true });
+    }
+  });
+
   // Phones record formats that not every browser can play. A video without
   // a picture says so instead of staying black.
   function checkVideo(video) {
@@ -522,6 +573,7 @@
   }
 
   function removeMessage(event) {
+    for (const reply of replies.values()) reply.removed(event.id);
     if (app.dataset.thread === String(event.id)) {
       location.href = `/c/${event.channel_id}`;
       return;
@@ -536,6 +588,9 @@
     markAllDays();
     if (event.parent_id !== null) updateReplyCount(event.parent_id, event.reply_count);
   }
+
+  // What each composer on this page is answering (see setupReply).
+  const replies = new Map();
 
   // Who is writing, per composer on this page.
   const typists = new Map();
@@ -633,10 +688,13 @@
     }
     if (event.type === "message_changed") {
       replaceMessage(event.id, event.html);
+      replaceQuotes(event.id, event.quote);
+      for (const reply of replies.values()) reply.changed(event.id);
       return;
     }
     if (event.type === "message_deleted") {
       removeMessage(event);
+      replaceQuotes(event.id, event.quote);
       return;
     }
     if (event.type === "sound") {
@@ -662,11 +720,13 @@
     }
     if (event.parent_id === null) {
       const list = document.getElementById("messages");
-      if (list) appendMessage(list, event.html, document.getElementById("scroller"));
+      const scroller = document.getElementById("scroller");
+      // A page of older messages doesn't lead up to this one.
+      if (list && !showsHistory()) appendMessage(list, event.html, scroller);
     } else {
       if (app.dataset.thread === String(event.parent_id)) {
-        const replies = document.getElementById("replies");
-        if (replies) appendMessage(replies, event.html, document.getElementById("thread-scroller"));
+        const list = document.getElementById("replies");
+        if (list) appendMessage(list, event.html, document.getElementById("thread-scroller"));
       }
       updateReplyCount(event.parent_id, event.reply_count);
     }
@@ -823,6 +883,10 @@
     document.body.append(reconnecting);
   }
 
+  // Whether the page shows older messages, with more after them that aren't
+  // on it.
+  const showsHistory = () => document.getElementById("scroller")?.dataset.history !== undefined;
+
   // The newest message listed in `root`.
   const newest = (root) => Math.max(0, ...[...root.children].map((item) => Number(item.dataset.messageId) || 0));
 
@@ -831,11 +895,11 @@
     const channel = app?.dataset.channel;
     const list = document.getElementById("messages");
     if (!channel || !list) return;
-    const replies = app.dataset.thread ? document.getElementById("replies") : null;
+    const threadList = app.dataset.thread ? document.getElementById("replies") : null;
     // A reply can be the channel's newest message.
-    const last = Math.max(newest(list), replies ? newest(replies) : 0);
+    const last = Math.max(newest(list), threadList ? newest(threadList) : 0);
     if (!last) return;
-    const thread = replies ? Number(app.dataset.thread) : undefined;
+    const thread = threadList ? Number(app.dataset.thread) : undefined;
     socket.send(JSON.stringify({ type: "read", channel_id: Number(channel), message_id: last, thread_id: thread }));
   }
 
@@ -922,8 +986,8 @@
       return;
     }
     const thread = app.dataset.thread;
-    const replies = document.getElementById("replies");
-    const threadOpen = Boolean(thread) && Boolean(replies);
+    const threadList = document.getElementById("replies");
+    const threadOpen = Boolean(thread) && Boolean(threadList);
     const json = (response) => {
       // The channel is gone or closed to this person: reloading shows why,
       // where retrying would say "Reconnecting…" forever.
@@ -939,7 +1003,7 @@
       if (threadId) query.set("thread", threadId);
       return fetch(`/c/${channel}/since?${query}`, { cache: "no-store" }).then(json);
     };
-    const loaded = [...new Set([...list.children, ...(threadOpen ? replies.children : [])].map((item) => Number(item.dataset.messageId)).filter(Boolean))];
+    const loaded = [...new Set([...list.children, ...(threadOpen ? threadList.children : [])].map((item) => Number(item.dataset.messageId)).filter(Boolean))];
     const refresh = loaded.length
       ? fetch(`/c/${channel}/messages/refresh`, {
           method: "POST",
@@ -949,8 +1013,8 @@
       : Promise.resolve({ messages: [], gone: [] });
     const sidebar = fetch(`/sidebar?channel=${channel}`, { cache: "no-store" }).then((response) => (response.ok ? response.text() : null));
     const [main, inThread, refreshed, sidebarHtml] = await Promise.all([
-      since(newest(list), null),
-      threadOpen ? since(newest(replies), thread) : null,
+      showsHistory() ? { messages: [], complete: true } : since(newest(list), null),
+      threadOpen ? since(newest(threadList), thread) : null,
       refresh,
       sidebar,
     ]);
@@ -966,11 +1030,12 @@
     for (const message of main.messages) appendMessage(list, message.html, scroller);
     regroup(list);
     if (threadOpen) {
-      for (const message of inThread.messages) appendMessage(replies, message.html, document.getElementById("thread-scroller"));
-      regroup(replies);
+      for (const message of inThread.messages) appendMessage(threadList, message.html, document.getElementById("thread-scroller"));
+      regroup(threadList);
       // The thread page shows every reply, so its count is what is listed.
-      updateReplyCount(Number(thread), [...replies.children].filter((item) => item.dataset.messageId).length);
+      updateReplyCount(Number(thread), [...threadList.children].filter((item) => item.dataset.messageId).length);
     }
+    for (const reply of replies.values()) reply.check();
     if (sidebarHtml) patchSidebar(sidebarHtml);
     liveAttempts = 0;
     if (liveSocket?.readyState === WebSocket.OPEN) {
@@ -1183,8 +1248,11 @@
     const body = new URLSearchParams({ ...extra, gif: id });
     const parent = gifForm.elements.parent_id?.value;
     if (parent) body.set("parent_id", parent);
+    const reply = replies.get(gifForm);
+    const quoted = reply?.id() ?? "";
+    body.set("quote_id", quoted);
     // The same GIF to the same place keeps its id until it is answered.
-    const signature = `${id}:${parent ?? ""}`;
+    const signature = `${id}:${parent ?? ""}:${quoted}`;
     if (pendingGif?.signature !== signature) pendingGif = { id: newSendId(), signature };
     body.set("client_nonce", pendingGif.id);
     const response = await postUntilAnswered(gifForm.action, body, true);
@@ -1193,7 +1261,10 @@
       const error = gifForm.querySelector("[data-composer-error]");
       error.textContent = "The GIF wasn't sent. Try again.";
       error.classList.remove("hidden");
+      return;
     }
+    reply?.sent(quoted);
+    leaveHistory(gifForm);
   }
 
   // Pages marked with data-refresh reload their content every few seconds.
@@ -1210,6 +1281,160 @@
       }
     }, Number(refreshing.dataset.refresh) * 1000);
   }
+
+  // What was just sent in a channel is at its end, not on a page of its
+  // history.
+  function leaveHistory(form) {
+    if (!form.elements.parent_id && showsHistory()) location.href = `/c/${app.dataset.channel}`;
+  }
+
+  // The bar above a message box that says what the message answers. The
+  // form carries its id; the text comes from the server, which is asked
+  // again after a reload or a change. Kept with the draft.
+  function setupReply(form, textarea) {
+    const field = form.elements.quote_id;
+    const bar = form.querySelector("[data-reply-bar]");
+    const label = bar.querySelector("[data-reply-label]");
+    const author = bar.querySelector("[data-reply-author]");
+    const text = bar.querySelector("[data-reply-text]");
+    const status = form.querySelector("[data-reply-status]");
+    const thread = form.elements.parent_id?.value;
+    const key = `sideporch:reply:${form.action}:${thread ?? ""}`;
+    const scroller = document.getElementById(thread ? "thread-scroller" : "scroller");
+    let current = null;
+
+    const show = (next) => {
+      current = next;
+      field.value = next?.id ?? "";
+      label.textContent = next ? "Replying to " : "";
+      author.textContent = next?.author ?? "";
+      text.textContent = next?.text ?? "";
+      bar.hidden = !next;
+      if (next) sessionStorage.setItem(key, JSON.stringify(next));
+      else sessionStorage.removeItem(key);
+    };
+    const lost = () => {
+      show(null);
+      toast("The message you were replying to was deleted.");
+    };
+    // Asks what the quote shows now. An id can be given out again after a
+    // deletion, so the time has to match as well.
+    const check = async () => {
+      const asked = current;
+      if (!asked) return;
+      const response = await fetch(`/c/${app.dataset.channel}/m/${asked.id}/quote`, { cache: "no-store" }).catch(() => null);
+      if (current !== asked) return;
+      if (response?.status === 404) return lost();
+      if (!response?.ok) return;
+      const fresh = await response.json();
+      if (current !== asked) return;
+      if (asked.created_at && fresh.created_at !== asked.created_at) return lost();
+      show(fresh);
+    };
+    const pick = (item) => {
+      const next = {
+        id: Number(item.dataset.messageId),
+        created_at: Number(item.dataset.created),
+        author: item.querySelector("[data-name]")?.textContent ?? "",
+        text: item.querySelector("[data-body]")?.innerText.replace(/\s+/g, " ").trim().slice(0, 200) ?? "",
+      };
+      show(next);
+      check();
+      return next;
+    };
+    const cancel = () => {
+      show(null);
+      showFound(null);
+      textarea.focus();
+      status.textContent = "Reply cancelled";
+    };
+    // Shift with Up or Down picks the message to answer: first the last one
+    // from someone else, then its neighbours.
+    const step = (direction) => {
+      const items = [...(scroller?.querySelectorAll("li[data-message-id]:not([data-deleted])") ?? [])];
+      const at = items.findIndex((item) => item.dataset.messageId === field.value);
+      let next = items[at + direction];
+      if (at === -1) {
+        if (direction > 0) return;
+        next = items.findLast((item) => item.dataset.user !== app?.dataset.me) ?? items.at(-1);
+      }
+      if (!next) {
+        if (at !== -1 && direction > 0) cancel();
+        return;
+      }
+      const picked = pick(next);
+      showFound(next, { block: "nearest", stay: true });
+      status.textContent = `Replying to ${picked.author}: ${picked.text}`;
+    };
+
+    bar.querySelector("[data-reply-cancel]").addEventListener("click", (event) => {
+      event.preventDefault();
+      cancel();
+    });
+    form.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && current && !document.querySelector(":popover-open")) {
+        // Another Escape closes the thread.
+        event.preventDefault();
+        event.stopPropagation();
+        cancel();
+      }
+    });
+    textarea.addEventListener("keydown", (event) => {
+      if (event.defaultPrevented || textarea.value || !event.shiftKey || event.altKey || event.metaKey || event.ctrlKey) return;
+      if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+      event.preventDefault();
+      step(event.key === "ArrowUp" ? -1 : 1);
+    });
+
+    replies.set(form, {
+      id: () => field.value,
+      start: (item) => {
+        pick(item);
+        textarea.focus();
+      },
+      // Clears the reply that went out, unless another was picked since.
+      sent: (id) => {
+        if (field.value !== String(id)) return;
+        show(null);
+        showFound(null);
+      },
+      removed: (id) => field.value === String(id) && lost(),
+      changed: (id) => field.value === String(id) && check(),
+      check,
+    });
+
+    // A page opened to answer a message has it filled in already.
+    if (bar.dataset.replyTo) {
+      show({ id: Number(bar.dataset.replyTo), author: author.textContent, text: text.textContent });
+      const address = new URL(location.href);
+      address.searchParams.delete("reply");
+      address.hash = "";
+      history.replaceState(history.state, "", address);
+    } else {
+      let kept = null;
+      try {
+        kept = JSON.parse(sessionStorage.getItem(key));
+      } catch {}
+      show(kept?.id ? kept : null);
+    }
+    check();
+  }
+
+  // The composer of the conversation a message is shown in, if there is one.
+  function composerOf(item) {
+    const scroller = item.closest("#scroller, #thread-scroller");
+    return scroller && composerFor(scroller.id === "thread-scroller" ? app.dataset.thread : null);
+  }
+  function replyTo(item) {
+    const reply = replies.get(composerOf(item));
+    reply?.start(item);
+    return Boolean(reply);
+  }
+  document.addEventListener("click", (event) => {
+    const link = event.target.closest?.("a[data-reply]");
+    if (!link || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    if (replyTo(link.closest("li[data-message-id]"))) event.preventDefault();
+  });
 
   function setupComposer(form) {
     const textarea = form.querySelector("textarea");
@@ -1301,7 +1526,11 @@
 
     const suggestions = setupCommandSuggestions(form, textarea);
     textarea.addEventListener("keydown", (event) => {
-      if (suggestions.handleKey(event)) return;
+      if (suggestions.handleKey(event)) {
+        // Escape closed the suggestions and nothing else.
+        event.stopPropagation();
+        return;
+      }
       // Up in an empty composer edits your last message here.
       if (event.key === "ArrowUp" && !textarea.value && !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey) {
         const list = document.getElementById(form.elements.parent_id ? "replies" : "messages");
@@ -1319,18 +1548,22 @@
       }
     });
 
+    setupReply(form, textarea);
+
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
+      const quoted = form.elements.quote_id.value;
+      const scheduled = Boolean(form.elements.send_at);
       const hasFiles = fileInput && fileInput.files.length > 0;
       if ((!textarea.value.trim() && !hasFiles) || button.disabled) return;
       button.disabled = true;
       error.classList.add("hidden");
       // A message keeps one id until it is answered, so a retry the server
-      // already stored is not stored twice. A new id starts when the text or
-      // files change. Slash commands act when run, so they are not retried;
+      // already stored is not stored twice. A new id starts when the text,
+      // files or what it answers change. Slash commands act when run, so they are not retried;
       // nor are scheduled sends, which keep no id to recognise a repeat by.
-      const retried = !textarea.value.trim().startsWith("/") && !form.elements.send_at;
-      const signature = JSON.stringify([textarea.value, hasFiles ? [...fileInput.files].map((file) => [file.name, file.size, file.lastModified]) : []]);
+      const retried = !textarea.value.trim().startsWith("/") && !scheduled;
+      const signature = JSON.stringify([textarea.value, quoted, hasFiles ? [...fileInput.files].map((file) => [file.name, file.size, file.lastModified]) : []]);
       if (pendingSend?.signature !== signature) pendingSend = { id: newSendId(), signature };
       const body = hasFiles ? new FormData(form) : new URLSearchParams(new FormData(form));
       if (retried) body.set("client_nonce", pendingSend.id);
@@ -1349,7 +1582,9 @@
           throw new Error(response.status === 400 ? refusalIn(await response.text()) : "");
         }
         // A slash command answers privately instead of posting.
+        let posted = true;
         if (response.headers.get("content-type")?.includes("application/json")) {
+          posted = false;
           const { ephemeral = [] } = await response.json();
           const thread = form.elements.parent_id?.value;
           const list = document.getElementById(thread ? "replies" : "messages");
@@ -1366,6 +1601,9 @@
         if (fileList) showFiles();
         sessionStorage.removeItem(draftKey);
         resize();
+        // The answer to a command leaves the reply for the message to come.
+        if (posted || scheduled) replies.get(form).sent(quoted);
+        if (posted) leaveHistory(form);
       } catch (failure) {
         error.textContent = failure.message || "Your message wasn't sent. Check your connection and try again.";
         error.classList.remove("hidden");
@@ -1626,6 +1864,12 @@
     const moderator = app?.dataset.moderator !== undefined;
     const deleted = item.dataset.deleted !== undefined;
     const entries = [];
+    const answer = item.querySelector(".message-tools [data-reply]");
+    if (answer && !item.closest("[data-no-reply]")) {
+      entries.push(["Reply", () => replyTo(item) || (location.href = answer.href)]);
+    }
+    const thread = item.querySelector(".message-tools [data-open-thread]");
+    if (thread && !deleted) entries.push(["Reply in thread", () => (location.href = thread.href)]);
     if (mine && !deleted && stillEditable(item)) entries.push(["Edit message", () => startEdit(item)]);
     if (!deleted) {
       entries.push([item.dataset.pinned !== undefined ? "Unpin" : "Pin to channel", () => post(`${base}/pin`)]);
@@ -1993,8 +2237,9 @@
       ["Alt ↑ / ↓", "Previous or next channel"],
       ["Alt Shift ↑ / ↓", "Previous or next unread channel"],
       ["↑", "Edit your last message (in an empty composer)"],
+      ["Shift ↑ / ↓", "Pick a message to reply to (in an empty composer)"],
       ["Enter / Shift Enter", "Send / new line"],
-      ["Escape", "Close the thread"],
+      ["Escape", "Cancel a reply, or close the thread"],
       [`${mod} /`, "Show these shortcuts"],
     ];
     const heading = document.createElement("h2");
@@ -2576,9 +2821,12 @@
     };
     setTimeout(atMidnight, untilTomorrow());
   }
+  // A link to a message shows it; otherwise a conversation starts at its end.
+  const linked = /^#m\d+$/.test(location.hash) ? messageCopies(location.hash.slice(2)).findLast((item) => item.offsetParent) : null;
   for (const id of ["scroller", "thread-scroller"]) {
     const scroller = document.getElementById(id);
-    scrollToEnd(scroller);
+    if (scroller?.contains(linked)) showFound(linked);
+    else scrollToEnd(scroller);
     keepAtEnd(scroller);
   }
   if (app) {

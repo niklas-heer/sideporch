@@ -851,6 +851,32 @@ ALTER TABLE users ADD COLUMN sound TEXT NOT NULL DEFAULT 'chime';
 ALTER TABLE automations ADD COLUMN language TEXT NOT NULL DEFAULT 'lua';
 ",
     ),
+    Migration::Sql(
+        r"
+-- Quoted replies: a message can answer another one in its conversation.
+-- `quotes` says whether it does, so a quote whose original is gone still
+-- shows as one: 0 for no quote, 1 for a message (`quoted_id` is NULL once
+-- it is deleted), 2 for one another server never sent here.
+ALTER TABLE messages ADD COLUMN quotes INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE messages ADD COLUMN quoted_id INTEGER REFERENCES messages(id) ON DELETE SET NULL;
+CREATE INDEX messages_by_quoted ON messages (quoted_id) WHERE quoted_id IS NOT NULL;
+ALTER TABLE scheduled_messages ADD COLUMN quotes INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE scheduled_messages ADD COLUMN quoted_id INTEGER REFERENCES messages(id) ON DELETE SET NULL;
+CREATE INDEX scheduled_by_quoted ON scheduled_messages (quoted_id) WHERE quoted_id IS NOT NULL;
+-- Activity also lists replies that quote you.
+CREATE TABLE activity_with_quotes (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+    reason TEXT NOT NULL CHECK (reason IN ('mention', 'quote', 'reply')),
+    PRIMARY KEY (user_id, message_id)
+);
+INSERT INTO activity_with_quotes (user_id, message_id, reason)
+    SELECT user_id, message_id, reason FROM activity;
+DROP TABLE activity;
+ALTER TABLE activity_with_quotes RENAME TO activity;
+CREATE INDEX activity_by_message ON activity (message_id);
+",
+    ),
 ];
 
 /// Recreates the search index with prefix indexes, which make the prefix
@@ -1239,6 +1265,67 @@ mod tests {
         // Both people read the thread up to its newest reply. A post with
         // no replies has no thread to read yet.
         assert_eq!(rows, [(1, 1, 2), (2, 1, 2)]);
+    }
+
+    #[test]
+    fn upgrading_keeps_activity_and_quotes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sideporch.db");
+        // The version just before quoted replies were added.
+        create_at_version(&path, 38).unwrap();
+        let conn = connect(&path).unwrap();
+        conn.execute_batch(
+            "INSERT INTO users (id, username, display_name, password_hash, is_admin, created_at)
+               VALUES (1, 'ada', 'Ada', 'x', 1, 0), (2, 'bea', 'Bea', 'x', 0, 0);
+             INSERT INTO channels (id, kind, name, created_at) VALUES (1, 'public', 'general', 0);
+             INSERT INTO messages (id, channel_id, parent_id, user_id, body, created_at) VALUES
+               (1, 1, NULL, 1, '@bea plan', 0),
+               (2, 1, 1, 2, 'in', 0);
+             INSERT INTO activity (user_id, message_id, reason) VALUES
+               (2, 1, 'mention'), (1, 2, 'reply');",
+        )
+        .unwrap();
+        drop(conn);
+        drop(Db::open(&path).unwrap());
+
+        let conn = connect(&path).unwrap();
+        let mut statement = conn
+            .prepare("SELECT user_id, message_id, reason FROM activity ORDER BY message_id")
+            .unwrap();
+        let rows: Vec<(i64, i64, String)> = statement
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(
+            rows,
+            [(2, 1, "mention".to_owned()), (1, 2, "reply".to_owned())]
+        );
+        let quoting: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM messages WHERE quotes <> 0 OR quoted_id IS NOT NULL",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(quoting, 0);
+        // Finding a message's quotes, for each edit and deletion, reads the
+        // index and not every message.
+        let plan: String = conn
+            .query_row(
+                "EXPLAIN QUERY PLAN SELECT 1 FROM messages WHERE quoted_id = 1 LIMIT 1",
+                [],
+                |row| row.get("detail"),
+            )
+            .unwrap();
+        assert!(plan.contains("messages_by_quoted"), "{plan}");
+        // Activity still goes when its message does.
+        conn.execute("DELETE FROM messages WHERE id = 2", [])
+            .unwrap();
+        let left: i64 = conn
+            .query_row("SELECT COUNT(*) FROM activity", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(left, 1);
     }
 
     #[test]

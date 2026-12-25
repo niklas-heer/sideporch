@@ -60,7 +60,7 @@ async fn gatus_slack_alerts_render_in_the_channel() {
 
     let page = admin.page(&format!("/c/{general}")).await;
     assert!(
-        page.contains(r#"<span class="font-bold">Status checks</span>"#),
+        page.contains(r#"<span data-name class="font-bold">Status checks</span>"#),
         "the webhook name is the sender"
     );
     assert!(page.contains("border-left-color: #DD0000"));
@@ -108,7 +108,7 @@ async fn gatus_mattermost_alerts_pick_their_channel_and_sender() {
     }
 
     let page = admin.page(&alerts).await;
-    assert!(page.contains(r#"<span class="font-bold">gatus</span>"#));
+    assert!(page.contains(r#"<span data-name class="font-bold">gatus</span>"#));
     assert!(page.contains(
         r#"src="https://raw.githubusercontent.com/TwiN/gatus/master/.github/assets/logo.png""#
     ));

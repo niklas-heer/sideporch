@@ -16,6 +16,7 @@ mod common;
 use base64ct::Encoding as _;
 use reqwest::StatusCode;
 use ring::signature::KeyPair as _;
+use serde_json::json;
 use sha2::Digest as _;
 
 use std::time::Duration;
@@ -871,4 +872,172 @@ async fn a_slow_or_down_peer_does_not_hold_back_the_sender() {
     assert!(started.elapsed() < Duration::from_secs(1));
     assert_eq!(outbox_len(&a), 0, "typing went into the outbox");
     drop(silent);
+}
+
+/// Sends `body` in `channel` as an answer to message `quote`.
+async fn answer(browser: &Browser, channel: i64, body: &str, quote: i64) {
+    let sent = browser
+        .post(
+            &format!("/c/{channel}/messages"),
+            &[("body", body), ("quote_id", &quote.to_string())],
+        )
+        .await;
+    assert_eq!(sent.status(), StatusCode::SEE_OTHER);
+}
+
+/// The id a server gave the message that says `body`.
+fn id_of(server: &Server, body: &str) -> i64 {
+    database(server)
+        .query_row("SELECT id FROM messages WHERE body = ?1", [body], |row| {
+            row.get(0)
+        })
+        .unwrap()
+}
+
+/// The markup of the message that says `body`, once it's on `path`.
+async fn message_saying(server: &Server, browser: &Browser, path: &str, body: &str) -> String {
+    let page = browser.wait_for(path, body).await;
+    let id = id_of(server, body);
+    between(&page, &format!(r#"<li id="m{id}""#), "</li>").to_owned()
+}
+
+#[tokio::test]
+async fn quoted_replies_cross_to_other_servers_both_ways() {
+    let (a, b) = (start_federated().await, start_federated().await);
+    let (ada, bo) = (admin(&a).await, admin(&b).await);
+    connect(&ada, &bo, &b).await;
+    let garden = channel(&ada, "garden", false).await;
+    ada.send(garden, "Shall we plant beans?", None).await;
+    let beans = id_of(&a, "Shall we plant beans?");
+    answer(&ada, garden, "Talking to myself", beans).await;
+    let copy = share(&ada, &bo, garden).await;
+    let (on_a, on_b) = (format!("/c/{garden}"), format!("/c/{copy}"));
+
+    // Said before the channel was shared: the quote comes along, and leads
+    // to B's own copy of the original.
+    let earlier = message_saying(&b, &bo, &on_b, "Talking to myself").await;
+    let beans_on_b = id_of(&b, "Shall we plant beans?");
+    assert!(
+        earlier.contains(&format!(r#"href="/c/{copy}/m/{beans_on_b}" data-quote"#)),
+        "{earlier}"
+    );
+
+    // B answers A, and Ada hears about it.
+    answer(&bo, copy, "Runner beans, please", beans_on_b).await;
+    let reply = message_saying(&a, &ada, &on_a, "Runner beans, please").await;
+    assert!(
+        reply.contains(&format!(r#"href="/c/{garden}/m/{beans}" data-quote"#))
+            && reply.contains("Shall we plant beans?"),
+        "{reply}"
+    );
+    let activity = ada.wait_for("/activity", "Runner beans, please").await;
+    assert_eq!(activity.matches("Replied to you").count(), 1);
+
+    // A answers B.
+    let runner = id_of(&a, "Runner beans, please");
+    answer(&ada, garden, "Runner beans it is", runner).await;
+    let reply = message_saying(&b, &bo, &on_b, "Runner beans it is").await;
+    assert!(reply.contains("Runner beans, please"), "{reply}");
+    bo.wait_for("/activity", "Runner beans it is").await;
+
+    // An edit reaches the quotes there, and so does a deletion.
+    ada.post(
+        &format!("{on_a}/m/{beans}/edit"),
+        &[("body", "Shall we plant peas?")],
+    )
+    .await;
+    bo.wait_for(&on_b, "Shall we plant peas?").await;
+    let reply = message_saying(&b, &bo, &on_b, "Runner beans, please").await;
+    assert!(reply.contains("Shall we plant peas?"), "{reply}");
+    ada.post(&format!("{on_a}/m/{beans}/delete"), &[]).await;
+    let page = bo.wait_for(&on_b, "Original message deleted").await;
+    assert!(!page.contains("plant peas"), "{page}");
+}
+
+#[tokio::test]
+async fn a_server_can_quote_only_what_the_channel_holds() {
+    let b = start_federated().await;
+    let bo = admin(&b).await;
+    let url = "http://mallory.test";
+    let key = new_key();
+    let peer = connected_peer(&b, "mallory.test", url, Some(key.public_key().as_ref()));
+    let garden = channel(&bo, "garden", false).await;
+    let secret = channel(&bo, "secret", true).await;
+    share_with_peer(&b, garden, peer, "guest", Some(55));
+    bo.send(garden, "Tea at four", None).await;
+    bo.send(secret, "The safe opens with 1234", None).await;
+    bo.send(garden, "In the thread", Some(id_of(&b, "Tea at four")))
+        .await;
+    let uid = |body: &str| format!("{}#{}", handle(&b), id_of(&b, body));
+
+    // What the other server says the message answers, and what is shown.
+    let cases = [
+        ("Plain", None, ""),
+        (
+            "Fine",
+            Some(json!({ "uid": uid("Tea at four") })),
+            "Tea at four",
+        ),
+        (
+            "Peek",
+            Some(json!({ "uid": uid("The safe opens with 1234") })),
+            "Original message isn't available here",
+        ),
+        (
+            "Threaded",
+            Some(json!({ "uid": uid("In the thread") })),
+            "Original message isn't available here",
+        ),
+        (
+            "Unknown",
+            Some(json!({ "uid": "mallory.test#9", "extra": 1 })),
+            "Original message isn't available here",
+        ),
+        (
+            "Nonsense",
+            Some(json!({ "uid": "'; DROP TABLE messages" })),
+            "Original message isn't available here",
+        ),
+        (
+            "Gone",
+            Some(json!({ "deleted": true })),
+            "Original message deleted",
+        ),
+    ];
+    for (at, (body, quote, _)) in cases.iter().enumerate() {
+        let mut event = json!({
+            "type": "message", "channel": 55, "uid": format!("mallory.test#{}", 100 + at),
+            "parent": null, "bot": null, "body": body, "files": [], "created_at": 1,
+            "author": {
+                "server": "mallory.test", "url": url, "id": 7,
+                "username": "rob", "display_name": "Rob Rogue",
+            },
+        });
+        // Servers from before quoted replies don't send the field at all.
+        if let Some(quote) = quote {
+            event["quote"] = quote.clone();
+        }
+        let batch = json!({ "events": [event] }).to_string().into_bytes();
+        let path = "/federation/inbox";
+        let headers = sign(&key, url, &b.base, path, &batch, &format!("n{at}"));
+        let mut request = reqwest::Client::new()
+            .post(format!("{}{path}", b.base))
+            .body(batch);
+        for (name, value) in &headers {
+            request = request.header(*name, value);
+        }
+        let response = request.send().await.unwrap();
+        assert!(response.status().is_success(), "{}", response.status());
+    }
+    let page = format!("/c/{garden}");
+    for (body, _, shown) in &cases {
+        let message = message_saying(&b, &bo, &page, body).await;
+        assert!(!message.contains("1234"), "{message}");
+        if shown.is_empty() {
+            assert!(!message.contains("Original message"), "{message}");
+            assert!(!message.contains("data-quote="), "{message}");
+        } else {
+            assert!(message.contains(shown), "{body}: {message}");
+        }
+    }
 }

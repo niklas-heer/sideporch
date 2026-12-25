@@ -9,14 +9,16 @@ use rusqlite::{Connection, OptionalExtension as _};
 
 use super::{
     data::{self, Instance, Own, Role, Share, ShareStatus},
-    events::{Batch, Event, FileRef, Person, localize},
+    events::{Batch, Event, FileRef, Person, QuoteRef, localize},
     outbound, typing,
 };
 use crate::{
     AppState,
     error::{AppError, AppResult},
     messages::{self, Change, Draft, Origin, Sender},
-    now_ms, realtime, store,
+    now_ms,
+    quotes::{self, Answering, Quoting},
+    realtime, store,
 };
 
 /// Applies a batch from `from` in order. Returns what went wrong with each
@@ -113,6 +115,7 @@ async fn apply(state: &AppState, from: &Instance, event: Event) -> Result<(), St
             attachments,
             files,
             created_at: _,
+            quote,
         } => {
             let incoming = Incoming {
                 channel,
@@ -124,6 +127,7 @@ async fn apply(state: &AppState, from: &Instance, event: Event) -> Result<(), St
                 slack_format,
                 attachments,
                 files,
+                quote,
             };
             message(state, from, incoming).await
         }
@@ -330,6 +334,7 @@ struct Incoming {
     slack_format: bool,
     attachments: Vec<serde_json::Value>,
     files: Vec<FileRef>,
+    quote: Option<QuoteRef>,
 }
 
 /// Where a message goes and who wrote it, once checked.
@@ -337,6 +342,33 @@ struct Placed {
     channel: i64,
     parent: Option<i64>,
     author: Option<i64>,
+    quote: Option<Quoting>,
+}
+
+/// What a message in `local`, and in the thread `parent` if it's a reply,
+/// answers. Only a message in the same place counts, whatever the other
+/// server names; a quote we can't follow never holds up its message.
+fn quote_here(
+    conn: &rusqlite::Connection,
+    here: &Here,
+    local: i64,
+    parent: Option<i64>,
+    quote: &QuoteRef,
+) -> AppResult<Quoting> {
+    if quote.deleted {
+        return Ok(Quoting::Deleted);
+    }
+    if let Some(uid) = &quote.uid
+        && let Some(id) = outbound::resolve(conn, &here.own(), local, uid)?
+    {
+        if quotes::quotable(conn, local, parent, id)? {
+            return Ok(Quoting::Message(id));
+        }
+        if quotes::original(conn, id)?.is_none() {
+            return Ok(Quoting::Deleted);
+        }
+    }
+    Ok(Quoting::Unavailable)
 }
 
 /// The account here that wrote a message in `local`, or why it may not.
@@ -367,51 +399,61 @@ fn author_here(
     Ok(Ok(account))
 }
 
+/// Checks a message event: `None` for a message that is already here.
+fn place(
+    conn: &rusqlite::Connection,
+    from: &Instance,
+    here: &Here,
+    incoming: &Incoming,
+    now: i64,
+) -> AppResult<Result<Option<Placed>, &'static str>> {
+    let Some((local, role)) = local_channel(conn, from, incoming.channel)? else {
+        return Ok(Err("the channel isn't shared with this server"));
+    };
+    if outbound::resolve(conn, &here.own(), local, &incoming.uid)?.is_some() {
+        // Already here: servers may send an event twice.
+        return Ok(Ok(None));
+    }
+    if incoming.uid.starts_with(&format!("{}#", here.handle)) {
+        return Ok(Err("a message can't come back to where it was written"));
+    }
+    let author = match &incoming.author {
+        Some(person) => match author_here(conn, role, from, here, local, person, now)? {
+            Ok(account) => Some(account),
+            Err(refusal) => return Ok(Err(refusal)),
+        },
+        None => None,
+    };
+    let parent = match &incoming.parent {
+        Some(parent) => match outbound::resolve(conn, &here.own(), local, parent)? {
+            Some(id) => Some(id),
+            None => return Ok(Err("the thread isn't here")),
+        },
+        None => None,
+    };
+    let quote = incoming
+        .quote
+        .as_ref()
+        .map(|quote| quote_here(conn, here, local, parent, quote))
+        .transpose()?;
+    Ok(Ok(Some(Placed {
+        channel: local,
+        parent,
+        author,
+        quote,
+    })))
+}
+
 async fn message(state: &AppState, from: &Instance, incoming: Incoming) -> Result<(), String> {
     let here = here(state)?;
-    let checked = {
+    let now = now_ms();
+    let (checked, incoming) = {
         let (from, here) = (from.clone(), here.clone());
-        let (channel, uid, parent, author) = (
-            incoming.channel,
-            incoming.uid.clone(),
-            incoming.parent.clone(),
-            incoming.author.clone(),
-        );
-        let now = now_ms();
         state
             .db
             .call(move |conn| {
-                let Some((local, role)) = local_channel(conn, &from, channel)? else {
-                    return Ok(Err("the channel isn't shared with this server"));
-                };
-                if outbound::resolve(conn, &here.own(), local, &uid)?.is_some() {
-                    // Already here: servers may send an event twice.
-                    return Ok(Ok(None));
-                }
-                if uid.starts_with(&format!("{}#", here.handle)) {
-                    return Ok(Err("a message can't come back to where it was written"));
-                }
-                let author = match &author {
-                    Some(person) => {
-                        match author_here(conn, role, &from, &here, local, person, now)? {
-                            Ok(account) => Some(account),
-                            Err(refusal) => return Ok(Err(refusal)),
-                        }
-                    }
-                    None => None,
-                };
-                let parent = match &parent {
-                    Some(parent) => match outbound::resolve(conn, &here.own(), local, parent)? {
-                        Some(id) => Some(id),
-                        None => return Ok(Err("the thread isn't here")),
-                    },
-                    None => None,
-                };
-                Ok(Ok(Some(Placed {
-                    channel: local,
-                    parent,
-                    author,
-                })))
+                let checked = place(conn, &from, &here, &incoming, now)?;
+                Ok((checked, incoming))
             })
             .await
             .map_err(failed)?
@@ -454,6 +496,7 @@ async fn message(state: &AppState, from: &Instance, incoming: Incoming) -> Resul
             poll: None,
             buttons: Vec::new(),
             client_nonce: None,
+            quote: placed.quote.map(Answering::Earlier),
         },
         Some(Origin {
             instance_id: from.id,

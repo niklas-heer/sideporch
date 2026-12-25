@@ -78,7 +78,7 @@ pub fn announce(state: &AppState, message: &Message, recipients: &Recipients) {
     let addressed = if recipients.direct {
         listeners.clone()
     } else {
-        recipients.mentioned.clone()
+        [recipients.mentioned.as_slice(), &recipients.quoted].concat()
     };
     let (channel_id, id) = (message.channel_id, message.id);
     let state = state.clone();

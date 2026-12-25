@@ -27,6 +27,7 @@ use crate::{
     error::AppError,
     messages::{self, Draft, Sender},
     now_ms,
+    quotes::{Answering, Quote},
     routes::MAX_MESSAGE_CHARS,
     store::{Author, Message, Policy},
 };
@@ -316,6 +317,8 @@ async fn list_messages(
 struct NewMessage {
     body: String,
     thread_id: Option<i64>,
+    /// The message this one answers, shown above it as a short quote.
+    quote_id: Option<i64>,
 }
 
 async fn post_message(
@@ -328,7 +331,9 @@ async fn post_message(
     require(&caller, "messages:write")?;
     let channel = reachable_channel(&state, &caller, &channel).await?;
     let input: NewMessage = serde_json::from_slice(&body).map_err(|_| {
-        Refusal::bad_request(r#"Send JSON like {"body": "text"}, with an optional "thread_id"."#)
+        Refusal::bad_request(
+            r#"Send JSON like {"body": "text"}, with an optional "thread_id" and "quote_id"."#,
+        )
     })?;
     let text = input.body.trim().to_owned();
     if text.is_empty() {
@@ -378,6 +383,7 @@ async fn post_message(
             poll: None,
             buttons: Vec::new(),
             client_nonce: None,
+            quote: input.quote_id.map(Answering::Picked),
         },
     )
     .await?;
@@ -405,6 +411,7 @@ fn message_json(message: &Message) -> Value {
         "created_at": message.created_at,
         "edited_at": message.edited_at,
         "body": message.body,
+        "quote": message.quote.as_ref().map(Quote::to_json),
         "author": author,
     })
 }

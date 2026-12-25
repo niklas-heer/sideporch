@@ -43,6 +43,7 @@ pub fn page(
                                     @if channel.kind != ChannelKind::Direct { "#" } (channel.name)
                                 }
                                 @if message.parent_id.is_some() { " (in a thread)" }
+                                @if message.quote.is_some() { " as a reply" }
                             }
                             p class="whitespace-pre-wrap break-words" { (message.body) }
                             div class="mt-3 flex gap-2" {

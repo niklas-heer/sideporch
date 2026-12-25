@@ -31,6 +31,19 @@ pub struct FileRef {
     pub size: i64,
 }
 
+/// The message another one answers, by reference only: each server shows
+/// its own copy of it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuoteRef {
+    /// Missing if the sender can't name it, because it was deleted or never
+    /// reached that server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uid: Option<String>,
+    /// The original was deleted.
+    #[serde(default)]
+    pub deleted: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
@@ -71,6 +84,10 @@ pub enum Event {
         attachments: Vec<serde_json::Value>,
         files: Vec<FileRef>,
         created_at: i64,
+        /// The message it answers. Servers from before quoted replies
+        /// ignore this and show the message without its quote.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        quote: Option<QuoteRef>,
     },
     Edited {
         channel: i64,

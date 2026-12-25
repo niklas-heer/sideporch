@@ -29,6 +29,8 @@ An admin opens a channel's **Settings** and chooses a connected server under **O
 
 From then on, messages, replies, edits, deletions, reactions and files travel between the two copies. People are shown with the server they're from, such as `@bea@chat.example.org`. Mentions work across servers, and people get notified on their own server. When someone writes in a shared channel, **someone is typing…** shows on the other servers too.
 
+[Replies that quote a message](@/docs/using/chatting.md#reply-to-a-message) keep their quote. Each server shows its own copy of the original, or **Original message isn't available here** if it never got it, for example because it was written before the channel was shared. Servers running 0.7.8 or older show the reply without its quote.
+
 A server can share a channel with several servers. The server that shared it is the channel's **host**: it passes everything on to the others.
 
 **Private channels** can be shared too. Only their members see them, on both sides. Members of either server can add people from their own server.

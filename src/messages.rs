@@ -6,7 +6,9 @@ use crate::{
     AppState,
     automations::{Event, MessageEvent, ReactionEvent},
     error::{AppError, AppResult},
-    markup, now_ms, push, realtime, sounds,
+    markup, now_ms, push,
+    quotes::{self, Answering, Quote, Quoting},
+    realtime, sounds,
     store::{self, Message, NewMessage},
     views,
     webhook::Attachment,
@@ -54,6 +56,8 @@ pub struct Draft {
     /// arrives again with the same id is answered with the message it
     /// stored the first time. Everything else passes `None`.
     pub client_nonce: Option<String>,
+    /// The message it answers, shown above it as a short quote.
+    pub quote: Option<Answering>,
 }
 
 /// Longest and shortest client nonces accepted, in characters.
@@ -198,7 +202,7 @@ pub async fn post_from(
                 tx.commit()?;
                 return Ok(Outcome::Repeat(Box::new(message)));
             }
-            let parent_id = check_draft(&tx, &draft)?;
+            let (parent_id, quote) = check_draft(&tx, &draft)?;
             let Columns {
                 user_id,
                 webhook_id,
@@ -226,6 +230,7 @@ pub async fn post_from(
                     buttons: &draft.buttons,
                     created_at: now,
                     client_nonce: draft.client_nonce.as_deref(),
+                    quote,
                 },
             )?;
             if let Some(origin) = &origin {
@@ -307,18 +312,20 @@ fn prepare_delivery(
     })
 }
 
-/// Checks that `draft` may be posted, and returns the thread it goes in.
-fn check_draft(conn: &rusqlite::Connection, draft: &Draft) -> AppResult<Option<i64>> {
+/// Checks that `draft` may be posted, and returns the thread it goes in and
+/// what it quotes.
+fn check_draft(
+    conn: &rusqlite::Connection,
+    draft: &Draft,
+) -> AppResult<(Option<i64>, Option<Quoting>)> {
     let parent_id = match draft.parent_id {
-        Some(parent_id) => {
-            let parent = store::message(conn, parent_id)?
-                .filter(|parent| parent.channel_id == draft.channel_id)
-                .ok_or(AppError::NotFound)?;
-            // Threads are one level deep; a reply to a reply joins the root.
-            Some(parent.parent_id.unwrap_or(parent.id))
-        }
+        Some(parent_id) => Some(store::thread_root(conn, draft.channel_id, parent_id)?),
         None => None,
     };
+    let quote = draft
+        .quote
+        .map(|answering| quotes::settle(conn, draft.channel_id, parent_id, answering))
+        .transpose()?;
     if draft.poll.is_some() && crate::federation::data::is_shared(conn, draft.channel_id)? {
         return Err(AppError::bad_request(
             "Polls aren't shared with other servers yet, so they can't be started in shared channels.",
@@ -331,7 +338,7 @@ fn check_draft(conn: &rusqlite::Connection, draft: &Draft) -> AppResult<Option<i
             }
         }
     }
-    Ok(parent_id)
+    Ok((parent_id, quote))
 }
 
 /// Shows a new message live, plays its sounds and sends its push
@@ -358,6 +365,7 @@ fn deliver(state: &AppState, posted: &Posted) {
                 .recipients
                 .mentioned
                 .iter()
+                .chain(&posted.recipients.quoted)
                 .chain(&posted.recipients.thread)
                 .copied()
                 .collect(),
@@ -376,20 +384,25 @@ pub async fn refresh(state: &AppState, message_id: i64) -> AppResult<()> {
                 return Ok(None);
             };
             let audience = store::audience(conn, message.channel_id)?;
-            Ok(Some((message, audience, store::render_context(conn)?)))
+            let quoted = quotes::is_quoted(conn, message_id)?;
+            let quote = quotes::shown(conn, message_id, quoted)?;
+            let ctx = store::render_context(conn)?;
+            Ok(Some((message, audience, ctx, quote)))
         })
         .await?;
-    if let Some((message, audience, ctx)) = found {
-        publish_changed(state, audience, &message, &ctx);
+    if let Some((message, audience, ctx, quote)) = found {
+        publish_changed(state, audience, &message, &ctx, quote.as_ref());
     }
     Ok(())
 }
 
+/// Shows a message as it is now, and `quote` in the replies that quote it.
 fn publish_changed(
     state: &AppState,
     audience: Option<Vec<i64>>,
     message: &Message,
     ctx: &markup::Context,
+    quote: Option<&Quote>,
 ) {
     let html = views::message_item(
         message,
@@ -405,8 +418,13 @@ fn publish_changed(
             id: message.id,
             parent_id: message.parent_id,
             html,
+            quote: quote.map(|quote| quote_html(message.channel_id, quote)),
         },
     );
+}
+
+fn quote_html(channel_id: i64, quote: &Quote) -> String {
+    views::quote(channel_id, quote).into_string()
 }
 
 /// How long people can edit their messages, in minutes; empty or 0 for no
@@ -463,7 +481,7 @@ pub async fn change(
     let is_admin = user.may(crate::community::Permission::Moderate);
     let now = now_ms();
     let deleting = matches!(change, Change::Delete);
-    let (before, after, audience, ctx, reply_count, remote_uid) = state
+    let (before, after, audience, ctx, (reply_count, quote), remote_uid) = state
         .db
         .call(move |conn| {
             let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -476,6 +494,7 @@ pub async fn change(
                 [message_id],
                 |row| row.get(0),
             )?;
+            let quoted = quotes::is_quoted(&tx, message_id)?;
             match &change {
                 Change::Edit(body) => {
                     if !own {
@@ -517,7 +536,7 @@ pub async fn change(
                 after,
                 audience,
                 store::render_context(conn)?,
-                reply_count,
+                (reply_count, quotes::shown(conn, message_id, quoted)?),
                 remote_uid,
             ))
         })
@@ -533,6 +552,7 @@ pub async fn change(
         audience,
         &ctx,
         reply_count,
+        quote.as_ref(),
     );
     if let Some(mut event) = event {
         if deleting {
@@ -558,9 +578,10 @@ fn publish_change(
     audience: Option<Vec<i64>>,
     ctx: &markup::Context,
     reply_count: Option<i64>,
+    quote: Option<&Quote>,
 ) {
     if let Some(after) = after {
-        publish_changed(state, audience, after, ctx);
+        publish_changed(state, audience, after, ctx, quote);
         return;
     }
     state.hub.publish(
@@ -570,6 +591,7 @@ fn publish_change(
             id: message_id,
             parent_id,
             reply_count: parent_id.map(|_| reply_count.unwrap_or(0)),
+            quote: quote.map(|quote| quote_html(channel_id, quote)),
         },
     );
     // A deleted thread start goes once its last reply does.
@@ -581,6 +603,8 @@ fn publish_change(
                 id: parent,
                 parent_id: None,
                 reply_count: None,
+                // Its quotes changed when it was deleted.
+                quote: None,
             },
         );
     }
@@ -597,7 +621,7 @@ pub async fn apply_remote_change(
     from: i64,
 ) -> AppResult<()> {
     let now = now_ms();
-    let (parent_id, after, audience, ctx, reply_count, remote_uid) = state
+    let (parent_id, after, audience, ctx, (reply_count, quote), remote_uid) = state
         .db
         .call(move |conn| {
             let message = store::message(conn, message_id)?
@@ -608,6 +632,7 @@ pub async fn apply_remote_change(
                 [message_id],
                 |row| row.get(0),
             )?;
+            let quoted = quotes::is_quoted(conn, message_id)?;
             match &change {
                 Change::Edit(body) => store::edit_message(conn, message_id, body, now)?,
                 Change::Delete => store::delete_message(conn, message_id, now)?,
@@ -621,7 +646,7 @@ pub async fn apply_remote_change(
                 store::message(conn, message_id)?,
                 store::audience(conn, channel_id)?,
                 store::render_context(conn)?,
-                reply_count,
+                (reply_count, quotes::shown(conn, message_id, quoted)?),
                 remote_uid,
             ))
         })
@@ -635,6 +660,7 @@ pub async fn apply_remote_change(
         audience,
         &ctx,
         reply_count,
+        quote.as_ref(),
     );
     crate::federation::outbound::changed(state, channel_id, message_id, remote_uid, Some(from))
         .await;

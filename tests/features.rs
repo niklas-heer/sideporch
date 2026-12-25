@@ -512,7 +512,7 @@ async fn automations_answer_messages_and_keep_data() {
             "pong for bea in #general",
         )
         .await;
-    assert!(thread.contains(r#"<span class="font-bold">Porch butler</span>"#));
+    assert!(thread.contains(r#"<span data-name class="font-bold">Porch butler</span>"#));
 
     bea.send(general, "!count", None).await;
     admin.wait_for(&format!("/c/{general}"), "count is 1").await;

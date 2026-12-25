@@ -154,6 +154,16 @@ li:hover > .message-tools,
 html:not([data-pointer]) li:focus-within > .message-tools,
 .message-tools:has([aria-expanded="true"]) { display: flex; }
 
+/* Without a message box in a conversation, there is nothing to reply with. */
+[data-no-reply] [data-reply] { display: none; }
+
+/* The message a link, a quote or the keyboard points to. app.js marks it
+   for a moment; without the script the address does. */
+li[data-found], html:not([data-script]) li[data-message-id]:target {
+  background: color-mix(in srgb, var(--lamp) 22%, transparent);
+  box-shadow: inset 3px 0 0 var(--lamp);
+}
+
 /* Pickers are popovers that app.js places next to what opened them. A
    display utility on them must not show them while they are closed. */
 #emoji-picker, #gif-picker, #message-menu, #schedule-picker { position: fixed; inset: auto; }

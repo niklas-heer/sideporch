@@ -13,7 +13,9 @@ use crate::{
     AppState,
     error::{AppError, AppResult},
     messages::{self, Draft, Sender},
-    now_ms, store,
+    now_ms,
+    quotes::Answering,
+    store,
 };
 
 /// How often the background task looks for due work.
@@ -273,6 +275,7 @@ pub async fn deliver_due(state: &AppState) -> AppResult<()> {
             poll: None,
             buttons: Vec::new(),
             client_nonce: None,
+            quote: message.quote.map(Answering::Earlier),
         };
         if let Err(error) = messages::post(state, draft).await {
             tracing::warn!(?error, "could not send a scheduled message");
@@ -327,6 +330,7 @@ async fn send_reminder(state: &AppState, reminder: &store::Reminder) -> AppResul
             poll: None,
             buttons: Vec::new(),
             client_nonce: None,
+            quote: None,
         },
     )
     .await

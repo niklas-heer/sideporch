@@ -18,7 +18,7 @@ use crate::{
     auth::CurrentUser,
     error::{AppError, AppResult},
     messages::{self, Change},
-    now_ms, store,
+    now_ms, quotes, store,
     views::{self, Render, Shell},
 };
 
@@ -27,6 +27,7 @@ pub fn router() -> Router<AppState> {
         .route("/c/{channel_id}/m/{message_id}", get(permalink))
         .route("/c/{channel_id}/m/{message_id}/actions", get(actions))
         .route("/c/{channel_id}/m/{message_id}/source", get(source))
+        .route("/c/{channel_id}/m/{message_id}/quote", get(quote))
         .route("/c/{channel_id}/m/{message_id}/edit", post(edit))
         .route("/c/{channel_id}/m/{message_id}/delete", post(delete))
         .route("/c/{channel_id}/m/{message_id}/pin", post(pin))
@@ -50,16 +51,13 @@ pub fn router() -> Router<AppState> {
         .route("/share", get(share_form).post(share))
 }
 
-/// Where a message is shown: its thread, or the page of channel history
-/// that ends with it.
+/// Where a message is shown: its thread, or the channel around it.
 pub fn message_href(message: &store::Message) -> String {
     message.parent_id.map_or_else(
         || {
             format!(
-                "/c/{}?before={}#m{}",
-                message.channel_id,
-                message.id.saturating_add(1),
-                message.id
+                "/c/{}?around={}#m{}",
+                message.channel_id, message.id, message.id
             )
         },
         |parent| format!("/c/{}/t/{parent}#m{}", message.channel_id, message.id),
@@ -97,6 +95,28 @@ async fn source(
 ) -> AppResult<Json<serde_json::Value>> {
     let message = readable(&state, &user, channel_id, message_id).await?;
     Ok(Json(json!({ "body": message.body })))
+}
+
+/// What a quote of the message shows, for the message box while someone
+/// answers it. `created_at` tells a page that kept the id from before a
+/// reload whether it still means the same message.
+async fn quote(
+    user: CurrentUser,
+    State(state): State<AppState>,
+    Path((channel_id, message_id)): Path<(i64, i64)>,
+) -> AppResult<Json<serde_json::Value>> {
+    let message = readable(&state, &user, channel_id, message_id).await?;
+    let original = state
+        .db
+        .call(move |conn| quotes::original(conn, message_id))
+        .await?
+        .ok_or(AppError::NotFound)?;
+    Ok(Json(json!({
+        "id": original.id,
+        "author": original.author,
+        "text": original.text,
+        "created_at": message.created_at,
+    })))
 }
 
 /// The actions for one message as a page, for browsers without JavaScript.
@@ -667,6 +687,7 @@ async fn share(
             poll: None,
             buttons: Vec::new(),
             client_nonce: None,
+            quote: None,
         },
     )
     .await?;

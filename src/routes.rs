@@ -21,7 +21,9 @@ use crate::{
     error::{AppError, AppResult},
     files::{self, MessageInput},
     messages::{self, Draft, Sender},
-    now_ms, push, realtime, search,
+    now_ms, push,
+    quotes::{self, Answering, Quoting},
+    realtime, search,
     store::{self, ChannelKind},
     views::{self, AccountForm, ChannelView, Render, Shell},
     webhook,
@@ -856,7 +858,54 @@ async fn join(
 
 #[derive(Deserialize)]
 struct HistoryQuery {
+    /// Shows the messages before this one.
     before: Option<i64>,
+    /// Shows this message with those around it.
+    around: Option<i64>,
+    /// The message to answer in the message box, without JavaScript.
+    reply: Option<i64>,
+}
+
+/// How many messages after the one it's about a page around it shows.
+const AFTER_SIZE: u32 = 25;
+
+/// The messages of one page of a channel, oldest first.
+struct History {
+    messages: Vec<store::Message>,
+    /// The id to page back from, if there are older messages.
+    older: Option<i64>,
+    /// Whether the channel has messages after these.
+    newer: bool,
+}
+
+fn history(
+    conn: &rusqlite::Connection,
+    channel_id: i64,
+    query: &HistoryQuery,
+) -> AppResult<History> {
+    let before = query.around.map(|id| id.saturating_add(1)).or(query.before);
+    let mut messages = store::channel_messages(conn, channel_id, before, PAGE_FETCH)?;
+    let older = if messages.len() > PAGE_SIZE {
+        messages.remove(0);
+        messages.first().map(|message| message.id)
+    } else {
+        None
+    };
+    if let Some(id) = query.around {
+        messages.extend(store::messages_after(
+            conn, channel_id, None, id, AFTER_SIZE,
+        )?);
+    }
+    let newer = match (before, messages.last()) {
+        (Some(_), Some(last)) => store::has_messages_after(conn, channel_id, last.id)?,
+        (Some(_), None) => true,
+        (None, _) => false,
+    };
+    Ok(History {
+        messages,
+        older,
+        newer,
+    })
 }
 
 async fn channel(
@@ -865,38 +914,39 @@ async fn channel(
     Path(channel_id): Path<i64>,
     Query(query): Query<HistoryQuery>,
 ) -> AppResult<Markup> {
-    render_channel(&state, &user, channel_id, query.before, None).await
+    render_channel(&state, &user, channel_id, query, None).await
 }
 
 async fn thread(
     user: CurrentUser,
     State(state): State<AppState>,
     Path((channel_id, message_id)): Path<(i64, i64)>,
+    Query(query): Query<HistoryQuery>,
 ) -> AppResult<Markup> {
-    render_channel(&state, &user, channel_id, None, Some(message_id)).await
+    render_channel(&state, &user, channel_id, query, Some(message_id)).await
 }
 
 async fn render_channel(
     state: &AppState,
     user: &CurrentUser,
     channel_id: i64,
-    before: Option<i64>,
+    query: HistoryQuery,
     thread: Option<i64>,
 ) -> AppResult<Markup> {
     let user_id = user.id;
     let vault = std::sync::Arc::clone(&state.vault);
     let updates = std::sync::Arc::clone(&state.updates);
-    let (channel, messages, older, thread, sidebar, ctx) = state
+    let (channel, history, reply, thread, sidebar, ctx) = state
         .db
         .call(move |conn| {
             let channel =
                 store::channel_for(conn, channel_id, user_id)?.ok_or(AppError::NotFound)?;
-            let mut messages = store::channel_messages(conn, channel_id, before, PAGE_FETCH)?;
-            let older = if messages.len() > PAGE_SIZE {
-                messages.remove(0);
-                messages.first().map(|message| message.id)
-            } else {
-                None
+            let history = history(conn, channel_id, &query)?;
+            let reply = match query.reply {
+                Some(id) if quotes::quotable(conn, channel_id, thread, id)? => {
+                    quotes::original(conn, id)?
+                }
+                _ => None,
             };
             let thread = match thread {
                 Some(root_id) => {
@@ -909,7 +959,7 @@ async fn render_channel(
                 }
                 None => None,
             };
-            if before.is_none()
+            if !history.newer
                 && let Some(latest) = store::latest_message_id(conn, channel_id)?
             {
                 store::mark_read(conn, user_id, channel_id, latest)?;
@@ -918,7 +968,8 @@ async fn render_channel(
             let ctx = store::render_context(conn)?;
             let favorites = store::picker_emoji(conn, user_id)?;
             let gifs = crate::gifs::settings(conn, &vault)?;
-            let shown: Vec<&store::Message> = messages
+            let shown: Vec<&store::Message> = history
+                .messages
                 .iter()
                 .chain(
                     thread
@@ -939,8 +990,8 @@ async fn render_channel(
             );
             Ok((
                 channel,
-                messages,
-                older,
+                history,
+                reply,
                 thread,
                 sidebar,
                 (
@@ -963,8 +1014,10 @@ async fn render_channel(
         &shell,
         &ChannelView {
             channel: &channel,
-            messages: &messages,
-            older,
+            messages: &history.messages,
+            older: history.older,
+            newer: history.newer,
+            reply: reply.as_ref(),
             thread: thread
                 .as_ref()
                 .map(|(root, replies)| (root, replies.as_slice())),
@@ -984,13 +1037,8 @@ pub fn wants_no_content(headers: &HeaderMap) -> bool {
     headers.contains_key("x-sideporch-fetch")
 }
 
-async fn post_message(
-    user: CurrentUser,
-    State(state): State<AppState>,
-    Path(channel_id): Path<i64>,
-    headers: HeaderMap,
-    input: MessageInput,
-) -> AppResult<Response> {
+/// The text of a sent message, which needs text, a file or a GIF.
+fn message_text(input: &MessageInput) -> AppResult<String> {
     let body = input.body.trim().to_owned();
     if body.is_empty() && input.files.is_empty() && input.gif.is_none() {
         return Err(AppError::bad_request(
@@ -1002,6 +1050,17 @@ async fn post_message(
             "Messages can be at most 10,000 characters long.",
         ));
     }
+    Ok(body)
+}
+
+async fn post_message(
+    user: CurrentUser,
+    State(state): State<AppState>,
+    Path(channel_id): Path<i64>,
+    headers: HeaderMap,
+    input: MessageInput,
+) -> AppResult<Response> {
+    let body = message_text(&input)?;
     let user_id = user.id;
     let channel = state
         .db
@@ -1016,6 +1075,9 @@ async fn post_message(
     {
         return Ok(sent_response(&headers, &earlier));
     }
+    // Checked again when the message is stored; this comes before uploads.
+    let parent_id = input.parent_id;
+    let quote = picked_quote(&state, channel_id, parent_id, input.quote_id).await?;
     let refusal = (!channel.may_write(input.parent_id.is_some()))
         .then(|| AppError::bad_request(channel.write_refusal(input.parent_id.is_some())));
     if let Some(send_at) = &input.send_at {
@@ -1029,7 +1091,7 @@ async fn post_message(
             ));
         }
         let notice =
-            later::schedule(&state, user_id, channel_id, input.parent_id, body, send_at).await?;
+            later::schedule(&state, user_id, channel_id, parent_id, quote, body, send_at).await?;
         return Ok(command_answer(
             &headers,
             channel_id,
@@ -1043,7 +1105,8 @@ async fn post_message(
         }
         user.require(crate::community::Permission::CreatePolls)?;
         check_post(&state, &user, &text, false).await?;
-        return post_poll(&state, &user, channel_id, input.parent_id, &text, &headers).await;
+        let target = (channel_id, input.parent_id, input.quote_id);
+        return post_poll(&state, &user, target, &text, &headers).await;
     }
     if input.files.is_empty()
         && let Some((name, text)) = automations::CommandCall::parse(&body)
@@ -1087,10 +1150,32 @@ async fn post_message(
             poll: None,
             buttons: Vec::new(),
             client_nonce: input.client_nonce,
+            quote: input.quote_id.map(Answering::Picked),
         },
     )
     .await?;
     Ok(sent_response(&headers, &message))
+}
+
+/// What a message about to be sent quotes, if it may.
+async fn picked_quote(
+    state: &AppState,
+    channel_id: i64,
+    parent_id: Option<i64>,
+    quote_id: Option<i64>,
+) -> AppResult<Option<Quoting>> {
+    let Some(id) = quote_id else {
+        return Ok(None);
+    };
+    state
+        .db
+        .call(move |conn| {
+            let thread = parent_id
+                .map(|parent| store::thread_root(conn, channel_id, parent))
+                .transpose()?;
+            quotes::settle(conn, channel_id, thread, Answering::Picked(id)).map(Some)
+        })
+        .await
 }
 
 /// What a sent message answers with: `204` for app.js, otherwise a redirect
@@ -1134,12 +1219,12 @@ fn builtin_poll(state: &AppState, body: &str, input: &MessageInput) -> Option<St
     (input.files.is_empty() && name == "poll" && !taken).then_some(text)
 }
 
-/// Posts a poll from `/poll`, or explains how to write one.
+/// Posts a poll from `/poll`, or explains how to write one. The target is
+/// its channel, its thread and the message it answers.
 async fn post_poll(
     state: &AppState,
     user: &CurrentUser,
-    channel_id: i64,
-    parent_id: Option<i64>,
+    (channel_id, parent_id, quote_id): (i64, Option<i64>, Option<i64>),
     text: &str,
     headers: &HeaderMap,
 ) -> AppResult<Response> {
@@ -1164,6 +1249,7 @@ async fn post_poll(
             poll: Some(spec),
             buttons: Vec::new(),
             client_nonce: None,
+            quote: quote_id.map(Answering::Picked),
         },
     )
     .await?;
@@ -1176,6 +1262,8 @@ async fn post_poll(
 #[derive(Deserialize)]
 struct PollForm {
     question: String,
+    #[serde(default, deserialize_with = "files::optional_id")]
+    quote_id: Option<i64>,
     /// One option per line.
     options: String,
     #[serde(default)]
@@ -1230,6 +1318,7 @@ async fn create_poll(
             poll: Some(spec),
             buttons: Vec::new(),
             client_nonce: None,
+            quote: form.quote_id.map(Answering::Picked),
         },
     )
     .await?;
@@ -1729,6 +1818,7 @@ async fn incoming_webhook(
         poll: None,
         buttons: Vec::new(),
         client_nonce: None,
+        quote: None,
     };
     match messages::post(&state, draft).await {
         Ok(_) => (StatusCode::OK, "ok").into_response(),

@@ -6,7 +6,7 @@ use maud::{Markup, html};
 use super::{Render, Shell, channel_label, message_item, panel_page};
 use crate::{
     icons::{self, icon},
-    store::{ActivityItem, Author, Channel, ChannelKind, FollowedThread, Located, Message},
+    store::{ActivityItem, Author, Channel, ChannelKind, FollowedThread, Located, Message, Reason},
 };
 
 /// Where a list entry came from, linking to it in place.
@@ -52,6 +52,7 @@ pub fn actions_page(
             }
             div class="flex flex-wrap gap-2" {
                 @if !message.deleted {
+                    a href=(render.reply_href(message)) class="btn-quiet" { (icon(icons::QUOTES, "h-4 w-4")) "Reply" }
                     form method="post" action={ (base) "/pin" } {
                         button type="submit" class="btn-quiet" {
                             (icon(icons::PUSH_PIN, "h-4 w-4"))
@@ -191,7 +192,7 @@ pub fn activity_page(
             @if items.is_empty() {
                 @if threads.is_empty() {
                     p class="text-muted dark:text-haint" {
-                        "When someone mentions you or replies in a thread you're part of, it shows up here."
+                        "When someone mentions you, replies to you or replies in a thread you're part of, it shows up here."
                     }
                 }
             } @else {
@@ -202,8 +203,11 @@ pub fn activity_page(
                     @for item in items {
                         li class="list-none" data-new[item.new] {
                             p class="mb-0.5 flex items-center gap-2 px-5 text-xs font-semibold uppercase tracking-wide text-muted dark:text-haint" {
-                                @if item.mention { (icon(icons::AT, "h-3.5 w-3.5")) "Mentioned you" }
-                                @else { (icon(icons::ARROW_BEND_UP_LEFT, "h-3.5 w-3.5")) "Replied in a thread" }
+                                @match item.reason {
+                                    Reason::Mention => { (icon(icons::AT, "h-3.5 w-3.5")) "Mentioned you" }
+                                    Reason::Quote => { (icon(icons::QUOTES, "h-3.5 w-3.5")) "Replied to you" }
+                                    Reason::Reply => { (icon(icons::ARROW_BEND_UP_LEFT, "h-3.5 w-3.5")) "Replied in a thread" }
+                                }
                                 @if item.new { span class="rounded bg-lamp px-1.5 text-floor" { "New" } }
                             }
                             (located_heading(&item.located))

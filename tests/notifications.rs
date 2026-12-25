@@ -281,3 +281,36 @@ async fn invalid_schedules_are_refused_and_change_nothing() {
     assert!(page.contains("Notifications are on."));
     assert!(!page.contains("Paused until"));
 }
+
+#[tokio::test]
+async fn a_quoted_reply_pushes_once_unless_the_channel_is_muted() {
+    let mut setup = setup().await;
+    let general = home_channel(&setup.admin).await;
+    let short = Duration::from_millis(800);
+    setup.bea.send(general, "Who has the ladder?", None).await;
+    let ladder = common::last_message_id(&setup.bea.page(&format!("/c/{general}")).await);
+    let quote = ladder.to_string();
+    let path = format!("/c/{general}/messages");
+
+    // Once, also when the answer names her.
+    for body in ["I do", "@bea I do"] {
+        setup
+            .admin
+            .post(&path, &[("body", body), ("quote_id", &quote)])
+            .await;
+        assert!(pushed(&mut setup.pushes, Duration::from_secs(5)).await);
+        assert!(!pushed(&mut setup.pushes, short).await);
+    }
+    // Not for her own answer, a plain message, or in a muted channel.
+    setup
+        .bea
+        .post(&path, &[("body", "Thanks"), ("quote_id", &quote)])
+        .await;
+    setup.admin.send(general, "Anyone for tea?", None).await;
+    setup.bea.post(&format!("/c/{general}/mute"), &[]).await;
+    setup
+        .admin
+        .post(&path, &[("body", "Still do"), ("quote_id", &quote)])
+        .await;
+    assert!(!pushed(&mut setup.pushes, short).await);
+}

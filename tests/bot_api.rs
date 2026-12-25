@@ -437,6 +437,57 @@ async fn thread_replies_land_in_the_thread() {
 }
 
 #[tokio::test]
+async fn bots_answer_messages_and_see_what_a_message_answers() {
+    let server = start().await;
+    let admin = admin(&server).await;
+    let channel = home_channel(&admin).await;
+    let secret = make_channel(&admin, "secret", true).await;
+    let api = Api::new(&server);
+    let (_, token) = make_bot(&server, &admin, "ci-bot", &ALL_SCOPES, None, "never").await;
+    let path = format!("/api/v1/channels/{channel}/messages");
+    admin.send(channel, "Is build 42 out?", None).await;
+    let question = newest_message(&server, channel);
+    admin.send(secret, "Nobody may know", None).await;
+    let private = newest_message(&server, secret);
+
+    let answer = api
+        .post(
+            &token,
+            &path,
+            json!({ "body": "It is", "quote_id": question }),
+        )
+        .await;
+    assert_eq!(answer.status, StatusCode::CREATED, "{}", answer.json);
+    let quote = json!({ "id": question, "deleted": false });
+    assert_eq!(answer.json["quote"], quote);
+    assert_eq!(answer.json["parent_id"], Value::Null);
+    let read = api.get(&token, &path).await;
+    let messages = read.json["messages"].as_array().unwrap();
+    assert_eq!(messages[0]["quote"], Value::Null);
+    assert_eq!(messages[1]["quote"], quote);
+
+    // A message it can't read and one that never was are refused alike.
+    let mut refusals = Vec::new();
+    for id in [private, 999_999] {
+        let refused = api
+            .post(&token, &path, json!({ "body": "Psst", "quote_id": id }))
+            .await;
+        assert_refused(&refused, StatusCode::BAD_REQUEST, "invalid_request");
+        refusals.push(refused.json);
+    }
+    assert_eq!(refusals[0], refusals[1]);
+
+    admin
+        .post(&format!("/c/{channel}/m/{question}/delete"), &[])
+        .await;
+    let read = api.get(&token, &path).await;
+    let messages = read.json["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0]["quote"], json!({ "id": null, "deleted": true }));
+    assert!(!read.json.to_string().contains("build 42"));
+}
+
+#[tokio::test]
 async fn private_channels_and_direct_messages_are_not_found_even_on_an_explicit_list() {
     let server = start().await;
     let admin = admin(&server).await;

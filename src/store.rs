@@ -8,6 +8,7 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use crate::{
     automations::engine::Language,
     error::{AppError, AppResult},
+    quotes::{Quote, Quoting},
     webhook::Attachment,
 };
 
@@ -358,6 +359,8 @@ pub struct Message {
     pub buttons: Vec<Button>,
     /// The automation that posted it.
     pub automation_id: Option<i64>,
+    /// The message it answers, if it quotes one.
+    pub quote: Option<Quote>,
 }
 
 /// A poll: the message text is its question.
@@ -502,6 +505,8 @@ pub struct NewMessage<'a> {
     pub created_at: i64,
     /// The browser's id for the send, kept so a retry is stored once.
     pub client_nonce: Option<&'a str>,
+    /// The message it answers, if any.
+    pub quote: Option<Quoting>,
 }
 
 #[derive(Debug, Clone)]
@@ -1235,11 +1240,13 @@ pub const MESSAGE_SELECT: &str = "SELECT m.id, m.channel_id, m.parent_id, m.user
         m.edited_at, m.deleted_at IS NOT NULL,
         CASE WHEN m.pinned_at IS NULL THEN NULL
              ELSE COALESCE((SELECT p.display_name FROM users p WHERE p.id = m.pinned_by), 'Someone') END,
-        m.preview, m.poll, m.buttons, m.automation_id
+        m.preview, m.poll, m.buttons, m.automation_id, m.quotes,
+        (SELECT q.id FROM messages q
+         WHERE q.id = m.quoted_id AND q.channel_id = m.channel_id AND q.deleted_at IS NULL)
     FROM messages m LEFT JOIN users u ON u.id = m.user_id";
 
 /// How many columns [`MESSAGE_SELECT`] reads; queries add theirs after.
-pub const MESSAGE_COLUMNS: usize = 22;
+pub const MESSAGE_COLUMNS: usize = 24;
 
 pub fn message_from_row(row: &Row<'_>) -> rusqlite::Result<Message> {
     let user_id: Option<i64> = row.get(3)?;
@@ -1303,6 +1310,7 @@ pub fn message_from_row(row: &Row<'_>) -> rusqlite::Result<Message> {
             .and_then(|json| serde_json::from_str(&json).ok())
             .unwrap_or_default(),
         automation_id: row.get(21)?,
+        quote: Quoting::from_columns(row.get(22)?, row.get(23)?).map(Quote::from),
     })
 }
 
@@ -1393,7 +1401,8 @@ fn hydrate_votes(conn: &Connection, messages: &mut [Message], ids: &str) -> AppR
     Ok(())
 }
 
-/// Loads files and reactions for already loaded messages.
+/// Loads files, reactions, votes and what quotes show for already loaded
+/// messages.
 pub fn hydrate(conn: &Connection, messages: &mut [Message]) -> AppResult<()> {
     if messages.is_empty() {
         return Ok(());
@@ -1456,6 +1465,7 @@ pub fn hydrate(conn: &Connection, messages: &mut [Message]) -> AppResult<()> {
         }
     }
     hydrate_votes(conn, messages, &ids)?;
+    crate::quotes::hydrate(conn, messages)?;
     let mut statement = conn.prepare(
         "SELECT r.message_id, r.emoji, a.name
          FROM automation_reactions r JOIN automations a ON a.id = r.automation_id
@@ -1532,6 +1542,18 @@ pub fn replies(conn: &Connection, parent_id: i64) -> AppResult<Vec<Message>> {
     Ok(replies)
 }
 
+/// The start of the thread a reply to `parent_id` goes in. Threads are one
+/// level deep, so a reply to a reply joins the same thread.
+pub fn thread_root(conn: &Connection, channel_id: i64, parent_id: i64) -> AppResult<i64> {
+    conn.query_row(
+        "SELECT COALESCE(parent_id, id) FROM messages WHERE id = ?1 AND channel_id = ?2",
+        params![parent_id, channel_id],
+        |row| row.get(0),
+    )
+    .optional()?
+    .ok_or(AppError::NotFound)
+}
+
 /// The message `user_id` stored with this client nonce, if any.
 pub fn message_id_by_client_nonce(
     conn: &Connection,
@@ -1581,6 +1603,15 @@ pub fn messages_after(
     Ok(messages)
 }
 
+/// Whether a channel's list goes on after the message `after`.
+pub fn has_messages_after(conn: &Connection, channel_id: i64, after: i64) -> AppResult<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM messages WHERE channel_id = ?1 AND parent_id IS NULL AND id > ?2)",
+        params![channel_id, after],
+        |row| row.get(0),
+    )?)
+}
+
 /// The messages among `ids` that are in `channel_id`, oldest first. Ids
 /// that are gone, or elsewhere, are left out.
 pub fn messages_in(conn: &Connection, channel_id: i64, ids: &[i64]) -> AppResult<Vec<Message>> {
@@ -1601,9 +1632,10 @@ pub fn insert_message(conn: &Connection, new: &NewMessage<'_>) -> AppResult<i64>
     } else {
         Some(serde_json::to_string(new.attachments).map_err(crate::error::AppError::internal)?)
     };
+    let (quotes, quoted_id) = Quoting::columns(new.quote);
     conn.execute(
-        "INSERT INTO messages (channel_id, parent_id, user_id, webhook_id, automation_id, bot_name, bot_icon_url, body, attachments, created_at, gif, poll, buttons, client_nonce, bot_id)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+        "INSERT INTO messages (channel_id, parent_id, user_id, webhook_id, automation_id, bot_name, bot_icon_url, body, attachments, created_at, gif, poll, buttons, client_nonce, bot_id, quotes, quoted_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
         params![
             new.channel_id,
             new.parent_id,
@@ -1622,6 +1654,8 @@ pub fn insert_message(conn: &Connection, new: &NewMessage<'_>) -> AppResult<i64>
                 .flatten(),
             new.client_nonce,
             new.bot_id,
+            quotes,
+            quoted_id,
         ],
     )?;
     let id = conn.last_insert_rowid();
@@ -1887,7 +1921,7 @@ pub fn delete_message(conn: &Connection, id: i64, now: i64) -> AppResult<()> {
     if has_replies {
         conn.execute(
             "UPDATE messages SET body = '', attachments = NULL, gif = NULL, preview = NULL, deleted_at = ?1,
-                 pinned_at = NULL, pinned_by = NULL WHERE id = ?2",
+                 pinned_at = NULL, pinned_by = NULL, quotes = 0, quoted_id = NULL WHERE id = ?2",
             params![now, id],
         )?;
         conn.execute("DELETE FROM message_files WHERE message_id = ?1", [id])?;
@@ -2281,6 +2315,8 @@ pub struct Scheduled {
     pub parent_id: Option<i64>,
     pub body: String,
     pub send_at: i64,
+    /// The message it answers, if any.
+    pub quote: Option<Quoting>,
 }
 
 pub struct NewScheduled<'a> {
@@ -2289,26 +2325,32 @@ pub struct NewScheduled<'a> {
     pub parent_id: Option<i64>,
     pub body: &'a str,
     pub send_at: i64,
+    pub quote: Option<Quoting>,
 }
 
 pub fn add_scheduled(conn: &Connection, new: &NewScheduled<'_>, now: i64) -> AppResult<i64> {
+    let (quotes, quoted_id) = Quoting::columns(new.quote);
     conn.execute(
-        "INSERT INTO scheduled_messages (user_id, channel_id, parent_id, body, send_at, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        "INSERT INTO scheduled_messages (user_id, channel_id, parent_id, body, send_at, created_at, quotes, quoted_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         params![
             new.user_id,
             new.channel_id,
             new.parent_id,
             new.body,
             new.send_at,
-            now
+            now,
+            quotes,
+            quoted_id
         ],
     )?;
     Ok(conn.last_insert_rowid())
 }
 
 const SCHEDULED_SELECT: &str =
-    "SELECT id, user_id, channel_id, parent_id, body, send_at FROM scheduled_messages";
+    "SELECT id, user_id, channel_id, parent_id, body, send_at, quotes,
+        (SELECT q.id FROM messages q WHERE q.id = scheduled_messages.quoted_id AND q.deleted_at IS NULL)
+     FROM scheduled_messages";
 
 fn scheduled_from_row(row: &Row<'_>) -> rusqlite::Result<Scheduled> {
     Ok(Scheduled {
@@ -2318,6 +2360,7 @@ fn scheduled_from_row(row: &Row<'_>) -> rusqlite::Result<Scheduled> {
         parent_id: row.get(3)?,
         body: row.get(4)?,
         send_at: row.get(5)?,
+        quote: Quoting::from_columns(row.get(6)?, row.get(7)?),
     })
 }
 
@@ -3104,13 +3147,15 @@ pub fn push_subscriptions(conn: &Connection, user_ids: &[i64]) -> AppResult<Vec<
 #[derive(Debug, Default)]
 pub struct Recipients {
     /// Push notifications: the other members of a direct conversation,
-    /// people in the thread, and anyone mentioned.
+    /// people in the thread, anyone mentioned, and whom the message quotes.
     pub notify: Vec<i64>,
     /// People mentioned by name, or by `@channel` and `@here`.
     pub mentioned: Vec<i64>,
     /// People who wrote in the thread or follow it, without having
     /// unfollowed it, for their Activity page.
     pub thread: Vec<i64>,
+    /// The author of the message this one quotes.
+    pub quoted: Vec<i64>,
     /// Whether this is a direct conversation.
     pub direct: bool,
 }
@@ -3177,6 +3222,19 @@ pub fn recipients(
             mentioned.push(id);
         }
     }
+    let mut quoted = Vec::new();
+    if let Some(Quote::Message(original)) = &message.quote {
+        // Like `@channel`, a reply doesn't reach into a channel its reader
+        // muted or left.
+        let mut statement = conn.prepare(
+            "SELECT u.id FROM messages q JOIN users u ON u.id = q.user_id
+             LEFT JOIN channel_prefs p ON p.user_id = u.id AND p.channel_id = q.channel_id
+             WHERE q.id = ?1 AND u.deactivated_at IS NULL AND NOT COALESCE(p.muted OR p.hidden, 0)",
+        )?;
+        for user in statement.query_map([original.id], |row| row.get::<_, i64>(0))? {
+            quoted.push(user?);
+        }
+    }
     let keep = |ids: &mut Vec<i64>| {
         ids.sort_unstable();
         ids.dedup();
@@ -3186,6 +3244,7 @@ pub fn recipients(
     };
     keep(&mut thread);
     keep(&mut mentioned);
+    keep(&mut quoted);
     let mut notify: Vec<i64> = if direct {
         members.unwrap_or_default()
     } else {
@@ -3204,11 +3263,13 @@ pub fn recipients(
     }
     notify.extend(&thread);
     notify.extend(&mentioned);
+    notify.extend(&quoted);
     keep(&mut notify);
     Ok(Recipients {
         notify,
         mentioned,
         thread,
+        quoted,
         direct,
     })
 }
@@ -3221,6 +3282,7 @@ pub fn record_activity(
 ) -> AppResult<()> {
     for (users, reason) in [
         (&recipients.thread, "reply"),
+        (&recipients.quoted, "quote"),
         (&recipients.mentioned, "mention"),
     ] {
         for user in users {
@@ -3234,14 +3296,26 @@ pub fn record_activity(
     Ok(())
 }
 
+/// Why a message is on someone's Activity page. A message is there once,
+/// for the most direct reason.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reason {
+    /// It mentions them.
+    Mention,
+    /// It quotes a message of theirs.
+    Quote,
+    /// It's in a thread they follow.
+    Reply,
+}
+
 /// One entry on someone's Activity page.
 pub struct ActivityItem {
     pub located: Located,
-    pub mention: bool,
+    pub reason: Reason,
     pub new: bool,
 }
 
-/// Recent mentions and thread replies for `user_id`, newest first. Marks
+/// Recent mentions, quotes and thread replies for `user_id`, newest first. Marks
 /// them seen.
 pub fn activity(conn: &Connection, user_id: i64) -> AppResult<Vec<ActivityItem>> {
     let seen: i64 = conn.query_row(
@@ -3256,23 +3330,28 @@ pub fn activity(conn: &Connection, user_id: i64) -> AppResult<Vec<ActivityItem>>
         )
         .replace(
             "FROM messages m LEFT JOIN",
-            ", a.reason = 'mention' FROM messages m LEFT JOIN",
+            ", a.reason FROM messages m LEFT JOIN",
         ),
     )?;
     let rows = statement
         .query_map([user_id], |row| {
-            Ok((message_from_row(row)?, row.get::<_, bool>(MESSAGE_COLUMNS)?))
+            let reason = match row.get_ref(MESSAGE_COLUMNS)?.as_str()? {
+                "mention" => Reason::Mention,
+                "quote" => Reason::Quote,
+                _ => Reason::Reply,
+            };
+            Ok((message_from_row(row)?, reason))
         })?
         .collect::<Result<Vec<_>, _>>()?;
-    let (mut messages, reasons): (Vec<Message>, Vec<bool>) = rows.into_iter().unzip();
+    let (mut messages, reasons): (Vec<Message>, Vec<Reason>) = rows.into_iter().unzip();
     hydrate(conn, &mut messages)?;
     let mut items = Vec::new();
-    for (message, mention) in messages.into_iter().zip(reasons) {
+    for (message, reason) in messages.into_iter().zip(reasons) {
         let new = message.id > seen;
         if let Some(located) = locate(conn, user_id, message)? {
             items.push(ActivityItem {
                 located,
-                mention,
+                reason,
                 new,
             });
         }

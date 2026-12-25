@@ -406,6 +406,24 @@ async fn agents_schedule_run_and_inspect_automations_over_mcp() {
         messages["messages"].as_array().unwrap().last().unwrap()["text"],
         "Hourly check-in"
     );
+    // A quoted reply names the message it answers.
+    let question = messages["messages"].as_array().unwrap().last().unwrap()["id"].to_string();
+    assert_eq!(messages["messages"][0]["quote"], Value::Null);
+    admin
+        .post(
+            &format!("/c/{general}/messages"),
+            &[("body", "All good"), ("quote_id", &question)],
+        )
+        .await;
+    let messages = call(
+        base,
+        &token,
+        "read_messages",
+        json!({ "channel": "general" }),
+    )
+    .await;
+    let quote = &messages["messages"].as_array().unwrap().last().unwrap()["quote"];
+    assert_eq!(quote["id"].to_string(), question);
 
     call(
         base,

@@ -51,14 +51,17 @@ pub enum Event {
         id: i64,
         parent_id: Option<i64>,
         html: String,
+        /// What replies that quote it show now, if there are any.
+        quote: Option<String>,
     },
     /// A message is gone. `reply_count` is the parent's new count for a
-    /// deleted reply.
+    /// deleted reply, and `quote` what replies that quoted it show now.
     MessageDeleted {
         channel_id: i64,
         id: i64,
         parent_id: Option<i64>,
         reply_count: Option<i64>,
+        quote: Option<String>,
     },
     /// Someone is writing in a channel or, with `parent_id`, a thread.
     /// `stopped` says they emptied the message box.

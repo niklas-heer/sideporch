@@ -9,6 +9,7 @@ use crate::{
     files,
     icons::{self, icon},
     markup::{self, Context},
+    quotes::{Original, Quote},
     store::{
         Author, Channel, ChannelKind, FileRef, Gif, Invite, Message, Sidebar, SidebarItem, User,
     },
@@ -45,6 +46,9 @@ pub struct Render<'a> {
     pub viewer: Option<i64>,
     /// Messages the viewer saved for later.
     pub saved: Option<&'a std::collections::HashSet<i64>>,
+    /// The thread whose panel this is for: replying to its first message
+    /// there stays in the thread.
+    pub thread: Option<i64>,
 }
 
 impl<'a> Render<'a> {
@@ -53,6 +57,7 @@ impl<'a> Render<'a> {
             ctx,
             viewer: None,
             saved: None,
+            thread: None,
         }
     }
 
@@ -61,6 +66,7 @@ impl<'a> Render<'a> {
             ctx,
             viewer: Some(viewer),
             saved: None,
+            thread: None,
         }
     }
 
@@ -68,6 +74,29 @@ impl<'a> Render<'a> {
     pub const fn with_saved(mut self, saved: &'a std::collections::HashSet<i64>) -> Self {
         self.saved = Some(saved);
         self
+    }
+
+    /// The same, for the panel of the thread at `root`.
+    const fn in_thread(&self, root: i64) -> Self {
+        Self {
+            ctx: self.ctx,
+            viewer: self.viewer,
+            saved: self.saved,
+            thread: Some(root),
+        }
+    }
+
+    /// Where to answer `message` with a quote, without JavaScript: the
+    /// message box where it's shown, filled in.
+    pub fn reply_href(&self, message: &Message) -> String {
+        let (channel, id) = (message.channel_id, message.id);
+        message
+            .parent_id
+            .or_else(|| self.thread.filter(|root| *root == id))
+            .map_or_else(
+                || format!("/c/{channel}?reply={id}#composer"),
+                |root| format!("/c/{channel}/t/{root}?reply={id}#thread-composer"),
+            )
     }
 
     fn is_saved(&self, id: i64) -> bool {
@@ -743,6 +772,12 @@ pub struct ChannelView<'a> {
     pub channel: &'a Channel,
     pub messages: &'a [Message],
     pub older: Option<i64>,
+    /// Whether the channel has messages after these, on a page of its
+    /// history.
+    pub newer: bool,
+    /// The message being answered: in the open thread if there is one,
+    /// otherwise in the channel.
+    pub reply: Option<&'a Original>,
     pub thread: Option<(&'a Message, &'a [Message])>,
     /// Whether the viewer follows the open thread.
     pub following: bool,
@@ -821,7 +856,7 @@ pub fn channel_page(shell: &Shell<'_>, view: &ChannelView<'_>) -> Markup {
                 }
             }
             @if channel.may_write(false) {
-                (composer(&format!("/c/{}/messages", channel.id), None, &composer_label, shell.user.grants, shell.user.speech.dictation))
+                (composer(channel.id, None, &composer_label, shell.user.grants, shell.user.speech.dictation, view.reply.filter(|_| !thread_open)))
             } @else {
                 (read_only_notice(channel, false))
             }
@@ -855,7 +890,7 @@ pub fn channel_page(shell: &Shell<'_>, view: &ChannelView<'_>) -> Markup {
 fn channel_messages(view: &ChannelView<'_>) -> Markup {
     let channel = view.channel;
     html! {
-        div id="scroller" class="flex-1 overflow-y-auto" {
+        div id="scroller" data-history[view.newer] data-no-reply[!channel.may_write(false)] class="flex-1 overflow-y-auto" {
             @if let Some(before) = view.older {
                 div class="flex justify-center pt-4" {
                     a href={ "/c/" (channel.id) "?before=" (before) } class="btn-quiet text-sm" { "Show earlier messages" }
@@ -866,6 +901,11 @@ fn channel_messages(view: &ChannelView<'_>) -> Markup {
             }
             ol id="messages" class="py-3" {
                 (message_list(view.messages, view.render, view.days, None))
+            }
+            @if view.newer {
+                div class="flex justify-center pb-4" {
+                    a href={ "/c/" (channel.id) } class="btn-quiet text-sm" { "Jump to the newest messages" }
+                }
             }
         }
         template id="day-divider" { (day_divider("", "")) }
@@ -936,7 +976,7 @@ fn thread_panel(
     grants: crate::community::Grants,
     dictation: bool,
 ) -> Markup {
-    let render = view.render;
+    let render = &view.render.in_thread(root.id);
     let root_day = view.days.of(root.created_at);
     html! {
         aside aria-label="Thread" class="flex min-w-0 flex-1 flex-col lg:w-96 lg:flex-none xl:w-[28rem]" {
@@ -952,7 +992,7 @@ fn thread_panel(
                     (icon(icons::X, "h-5 w-5"))
                 }
             }
-            div id="thread-scroller" class="flex-1 overflow-y-auto py-3" {
+            div id="thread-scroller" data-no-reply[!channel.may_write(true)] class="flex-1 overflow-y-auto py-3" {
                 ol {
                     (day_divider(&root_day.to_string(), &view.days.label(root_day)))
                     (message_item(root, false, false, render))
@@ -964,7 +1004,7 @@ fn thread_panel(
                 ol id="replies" { (message_list(replies, render, view.days, Some(root_day))) }
             }
             @if channel.may_write(true) {
-                (composer(&format!("/c/{}/messages", channel.id), Some(root.id), "Reply", grants, dictation))
+                (composer(channel.id, Some(root.id), "Reply", grants, dictation, view.reply))
             } @else {
                 (read_only_notice(channel, true))
             }
@@ -999,25 +1039,29 @@ fn reply_label(count: i64) -> String {
 }
 
 fn composer(
-    action: &str,
+    channel: i64,
     parent: Option<i64>,
     label: &str,
     grants: crate::community::Grants,
     dictation: bool,
+    reply: Option<&Original>,
 ) -> Markup {
     let may_upload = grants.has(crate::community::Permission::UploadFiles);
     let may_poll = grants.has(crate::community::Permission::CreatePolls);
-    let poll_id = if parent.is_some() {
-        "poll-form-thread"
+    let (id, poll_id) = if parent.is_some() {
+        ("thread-composer", "poll-form-thread")
     } else {
-        "poll-form"
+        ("composer", "poll-form")
     };
+    let path = format!("/c/{channel}");
     html! {
-        @if may_poll { (poll_form(poll_id, action.trim_end_matches("/messages"), parent)) }
-        form data-composer data-uploads[may_upload] method="post" action=(action) enctype="multipart/form-data" class="shrink-0 px-4 pb-4 pt-2" {
+        @if may_poll { (poll_form(poll_id, &path, parent, reply)) }
+        form id=(id) data-composer data-uploads[may_upload] method="post" action={ (path) "/messages" } enctype="multipart/form-data" class="shrink-0 px-4 pb-4 pt-2" {
             @if let Some(parent) = parent {
                 input type="hidden" name="parent_id" value=(parent);
             }
+            input type="hidden" name="quote_id" value=(reply.map(|original| original.id.to_string()).unwrap_or_default());
+            (reply_bar(id, &parent.map_or_else(|| path.clone(), |root| format!("{path}/t/{root}")), reply))
             ul data-file-list class="mb-1.5 hidden flex-wrap gap-1.5 px-1 text-sm" {}
             // Where the box is narrow, on phones and in the thread panel, the
             // text gets a row of its own above the buttons.
@@ -1043,7 +1087,7 @@ fn composer(
                     (icon(icons::SMILEY, "h-5 w-5"))
                 }
                 span class="flex-1 @lg:hidden" {}
-                textarea name="body" rows="1" maxlength="10000" aria-label=(label) placeholder=(label)
+                textarea name="body" rows="1" maxlength="10000" aria-label=(label) placeholder=(label) aria-describedby={ (id) "-reply" }
                     class="order-first max-h-48 min-h-6 min-w-0 grow basis-full resize-none bg-transparent px-2 py-1.5 @lg:order-none @lg:basis-0 @lg:px-1 leading-6 outline-hidden placeholder:text-muted dark:placeholder:text-haint" {}
                 @if dictation {
                     button type="button" data-dictate hidden title="Dictate" aria-label="Dictate" aria-pressed="false"
@@ -1065,9 +1109,62 @@ fn composer(
     }
 }
 
+/// Who and what the message being written answers, above the message box.
+/// app.js fills and shows it; without scripts, `?reply=` in the page's
+/// address does, and `cancel` is the page without it.
+fn reply_bar(composer: &str, cancel: &str, reply: Option<&Original>) -> Markup {
+    html! {
+        div data-reply-bar data-reply-to=[reply.map(|original| original.id)] hidden[reply.is_none()] {
+            div class="mb-1.5 flex items-center gap-2 rounded-lg border-l-4 border-accent/50 bg-screen py-1 pl-3 pr-1 text-sm dark:bg-night-2" {
+                p id={ (composer) "-reply" } class="min-w-0 flex-1 truncate text-muted dark:text-haint" {
+                    span data-reply-label { @if reply.is_some() { "Replying to " } }
+                    span data-reply-author class="font-semibold text-ink dark:text-haint-2" { @if let Some(original) = reply { (original.author) } }
+                    " "
+                    span data-reply-text { @if let Some(original) = reply { (original.text) } }
+                }
+                a href=(cancel) data-reply-cancel aria-label="Cancel reply" title="Cancel reply (Esc)"
+                    class="shrink-0 rounded-md p-1.5 text-muted hover:bg-white hover:text-ink dark:text-haint dark:hover:bg-night" {
+                    (icon(icons::X, "h-4 w-4"))
+                }
+            }
+        }
+        // Says which message is picked while the keyboard steps through them.
+        p data-reply-status role="status" class="sr-only" {}
+    }
+}
+
+/// The message another one answers, above its text: a link to the original
+/// with its author and first words, or a note that there is nothing to show.
+pub fn quote(channel_id: i64, quote: &Quote) -> Markup {
+    let gone = |text: &str| {
+        html! {
+            p class="mb-1 max-w-xl border-l-4 border-line pl-3 text-sm italic text-muted dark:border-night-line dark:text-haint" { (text) }
+        }
+    };
+    match quote {
+        Quote::Message(original) => html! {
+            a href={ "/c/" (channel_id) "/m/" (original.id) } data-quote=(original.id) title="Go to the message"
+                class="mb-1 block max-w-xl rounded-r-md border-l-4 border-accent/50 py-0.5 pl-3 pr-2 text-sm text-muted hover:border-accent hover:bg-haint-2/50 dark:text-haint dark:hover:bg-night" {
+                span class="line-clamp-2 break-words" {
+                    span class="sr-only" { "In reply to " }
+                    span class="font-semibold" { (original.author) span class="sr-only" { ":" } }
+                    " " (original.text)
+                }
+            }
+        },
+        Quote::Deleted => gone("Original message deleted"),
+        Quote::Unavailable => gone("Original message isn't available here"),
+    }
+}
+
 /// Asks for a poll's question, options and kind. A popover, so it opens
 /// without scripts; app.js sends it in the background.
-fn poll_form(id: &str, channel_path: &str, parent: Option<i64>) -> Markup {
+fn poll_form(
+    id: &str,
+    channel_path: &str,
+    parent: Option<i64>,
+    reply: Option<&Original>,
+) -> Markup {
     let kinds = [
         ("single", "Pick one", "Everyone votes for one option."),
         (
@@ -1087,6 +1184,9 @@ fn poll_form(id: &str, channel_path: &str, parent: Option<i64>) -> Markup {
                 h2 class="text-lg font-bold" { "Create a poll" }
                 @if let Some(parent) = parent {
                     input type="hidden" name="parent_id" value=(parent);
+                }
+                @if let Some(original) = reply {
+                    input type="hidden" name="quote_id" value=(original.id);
                 }
                 label class="block" {
                     span class="mb-1 block text-sm font-semibold" { "Question" }
@@ -1133,7 +1233,9 @@ fn message_list(
     for message in messages {
         let day = days.of(message.created_at);
         let new_day = last_day != Some(day);
+        // A quote belongs right under its author's name.
         let compact = !new_day
+            && message.quote.is_none()
             && previous.is_some_and(|previous| {
                 author_key(&previous.author) == author_key(&message.author)
                     && message.created_at.saturating_sub(previous.created_at) < GROUP_WINDOW_MS
@@ -1195,6 +1297,35 @@ fn message_avatar(message: &Message, user_id: Option<i64>, render: &Render<'_>) 
     }
 }
 
+/// The buttons over a message's corner. base.css shows them on hover and
+/// for keyboard focus in the message.
+fn message_tools(message: &Message, thread_link: bool, render: &Render<'_>) -> Markup {
+    let base = format!("/c/{}/m/{}", message.channel_id, message.id);
+    html! {
+        div class="message-tools absolute -top-3 right-3 overflow-hidden rounded-lg border border-line bg-white text-muted shadow-md dark:border-night-line dark:bg-night-2 dark:text-haint" {
+            a href={ (base) "/react" } data-react=(message.id)
+                aria-label="Add reaction" title="Add reaction" class="p-1.5 hover:bg-screen hover:text-ink dark:hover:bg-night" {
+                (icon(icons::SMILEY, "h-4 w-4"))
+            }
+            @if !message.deleted {
+                a href=(render.reply_href(message)) data-reply=(message.id)
+                    aria-label="Reply" title="Reply, with a quote" class="p-1.5 hover:bg-screen hover:text-ink dark:hover:bg-night" {
+                    (icon(icons::QUOTES, "h-4 w-4"))
+                }
+            }
+            @if thread_link {
+                a href={ "/c/" (message.channel_id) "/t/" (message.id) } data-open-thread aria-label="Reply in thread" title="Reply in thread" class="p-1.5 hover:bg-screen hover:text-ink dark:hover:bg-night" {
+                    (icon(icons::ARROW_BEND_UP_LEFT, "h-4 w-4"))
+                }
+            }
+            a href={ (base) "/actions" } data-actions=(message.id)
+                aria-label="More actions" title="More actions" class="p-1.5 hover:bg-screen hover:text-ink dark:hover:bg-night" {
+                (icon(icons::DOTS_THREE, "h-4 w-4"))
+            }
+        }
+    }
+}
+
 /// One message. Live updates send exactly this markup to browsers.
 pub fn message_item(
     message: &Message,
@@ -1216,7 +1347,7 @@ pub fn message_item(
         li id={ "m" (message.id) } data-message-id=(message.id) data-author=(author_key(&message.author))
             data-channel-id=(message.channel_id) data-user=[user_id] data-pinned[message.pinned_by.is_some()]
             data-saved[render.is_saved(message.id)] data-deleted[message.deleted]
-            data-created=(message.created_at) data-compact[compact]
+            data-created=(message.created_at) data-compact[compact] data-quotes[message.quote.is_some()]
             class="group relative mx-2 flex gap-3 rounded-lg px-3 pb-1 pt-2 hover:bg-screen/70 data-[compact]:py-0.5 data-[pinned]:bg-lamp/10 dark:hover:bg-night-2/60 dark:data-[pinned]:bg-lamp/10" {
             (message_avatar(message, user_id, render))
             div class="min-w-0 flex-1" {
@@ -1227,7 +1358,7 @@ pub fn message_item(
                 }
                 div class="flex items-baseline gap-2 group-data-[compact]:hidden" {
                     @if let Author::User { id, status_emoji, .. } = &message.author {
-                        a href={ "/people/" (id) } data-person-card=(id) class="font-bold hover:underline" { (name) }
+                        a href={ "/people/" (id) } data-person-card=(id) data-name class="font-bold hover:underline" { (name) }
                         @if let Some(badge) = render.ctx.badges.get(id) { (badge_chip(badge)) }
                         @if let Some(username) = render.ctx.remote.get(id) {
                             span class="text-xs text-muted dark:text-haint" title="On another Sideporch server" { "@" (username) }
@@ -1236,13 +1367,14 @@ pub fn message_item(
                             span class="text-sm" { (PreEscaped(markup::render(status_emoji, render.ctx))) }
                         }
                     } @else {
-                        span class="font-bold" { (name) }
+                        span data-name class="font-bold" { (name) }
                     }
                     @if is_bot {
                         span class="rounded bg-haint-2 px-1.5 text-xs font-semibold text-floor dark:bg-floor-2 dark:text-haint-2" { "Bot" }
                     }
                     (timestamp(message.created_at))
                 }
+                @if let Some(answered) = &message.quote { (quote(message.channel_id, answered)) }
                 @if message.deleted {
                     p class="italic text-muted dark:text-haint" { "This message was deleted." }
                 } @else if let Some(poll) = &message.poll {
@@ -1280,22 +1412,7 @@ pub fn message_item(
                     }
                 }
             }
-            // Shown by base.css on hover and for keyboard focus in the message.
-            div class="message-tools absolute -top-3 right-3 overflow-hidden rounded-lg border border-line bg-white text-muted shadow-md dark:border-night-line dark:bg-night-2 dark:text-haint" {
-                a href={ "/c/" (message.channel_id) "/m/" (message.id) "/react" } data-react=(message.id)
-                    aria-label="Add reaction" title="Add reaction" class="p-1.5 hover:bg-screen hover:text-ink dark:hover:bg-night" {
-                    (icon(icons::SMILEY, "h-4 w-4"))
-                }
-                @if thread_link {
-                    a href=(thread_href) aria-label="Reply in thread" title="Reply in thread" class="p-1.5 hover:bg-screen hover:text-ink dark:hover:bg-night" {
-                        (icon(icons::ARROW_BEND_UP_LEFT, "h-4 w-4"))
-                    }
-                }
-                a href={ "/c/" (message.channel_id) "/m/" (message.id) "/actions" } data-actions=(message.id)
-                    aria-label="More actions" title="More actions" class="p-1.5 hover:bg-screen hover:text-ink dark:hover:bg-night" {
-                    (icon(icons::DOTS_THREE, "h-4 w-4"))
-                }
-            }
+            (message_tools(message, thread_link, render))
         }
     }
 }

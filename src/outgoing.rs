@@ -201,6 +201,7 @@ async fn answer(
             poll: None,
             buttons: Vec::new(),
             client_nonce: None,
+            quote: None,
         },
     )
     .await

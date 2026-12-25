@@ -460,6 +460,7 @@ impl Importer<'_> {
                 poll: None,
                 buttons: &[],
                 client_nonce: None,
+                quote: None,
                 created_at: millis(&message.ts),
             },
         )?;

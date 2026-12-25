@@ -20,7 +20,7 @@ Each device turns notifications on separately.
 
 ## What notifies you
 
-Direct messages, mentions and replies in your threads, but not the conversation you're looking at. [Mute a channel](@/docs/using/keeping-up.md#notifications) to keep it quiet.
+Direct messages, mentions, replies that quote you and replies in your threads, but not the conversation you're looking at. [Mute a channel](@/docs/using/keeping-up.md#notifications) to keep it quiet.
 
 ## Pauses and quiet hours
 
@@ -35,7 +35,7 @@ Each device still needs notifications turned on, and pauses and quiet hours appl
 
 Sideporch can play a sound for new messages while it's open in a browser, also in a tab in the background. Sounds are off until you turn them on: account menu → **Pauses, quiet hours and sounds**. There you also pick:
 
-- **Which messages**: direct messages and mentions, or every message that notifies you, which adds replies in your threads.
+- **Which messages**: direct messages, mentions and replies that quote you, or every message that notifies you, which adds replies in your threads.
 - **Which sound**: Chime, Knock or Drop. **Play** lets you hear each one.
 
 The choice belongs to your account, so it applies in every browser you use. What keeps notifications quiet keeps sounds quiet too: muted channels, a pause and quiet hours. You don't hear your own messages, or the conversation you're reading. However many tabs are open, one of them plays the sound, and several messages in a row play it once.

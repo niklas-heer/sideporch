@@ -37,6 +37,7 @@ mod passkeys;
 mod polls;
 mod previews;
 mod push;
+mod quotes;
 mod realtime;
 mod routes;
 mod search;

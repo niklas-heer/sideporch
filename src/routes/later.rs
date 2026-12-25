@@ -17,7 +17,9 @@ use crate::{
     AppState,
     auth::CurrentUser,
     error::{AppError, AppResult},
-    later, now_ms, store,
+    later, now_ms,
+    quotes::Quoting,
+    store,
     views::{self, Shell},
 };
 
@@ -143,12 +145,14 @@ async fn remind(
     Ok(Redirect::to(&message_href(&message)).into_response())
 }
 
-/// Stores a message to send later and answers with a private notice.
+/// Stores a message to send later and answers with a private notice. The
+/// caller has checked what it quotes.
 pub async fn schedule(
     state: &AppState,
     user_id: i64,
     channel_id: i64,
     parent_id: Option<i64>,
+    quote: Option<Quoting>,
     body: String,
     send_at: &str,
 ) -> AppResult<String> {
@@ -178,6 +182,7 @@ pub async fn schedule(
                     parent_id,
                     body: &body,
                     send_at: when.timestamp().as_millisecond(),
+                    quote,
                 },
                 now,
             )?;

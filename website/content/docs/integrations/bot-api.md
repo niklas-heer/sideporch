@@ -45,8 +45,8 @@ curl -H "Authorization: Bearer $SIDEPORCH_TOKEN" https://chat.example.com/api/v1
 
 - `GET /api/v1/me`: the bot's handle, display name and icon, the token's scopes and channels, and when it expires.
 - `GET /api/v1/channels`: the channels the token may use, with `id`, `name` and `topic`.
-- `GET /api/v1/channels/{id}/messages`: messages oldest first, with `id`, `parent_id` (set for thread replies), `body`, `created_at`, `edited_at` and `author`. Use `limit` (default 50, at most 100), and `before` or `after` with a message id to page. The answer's `has_more` says whether more lie beyond the page. Only the names and ids of people are shown, never their email addresses.
-- `POST /api/v1/channels/{id}/messages` with `{"body": "…"}`, or `{"body": "…", "thread_id": 123}` to reply in a thread: answers `201` with the new message and the bot's id in `bot_id`.
+- `GET /api/v1/channels/{id}/messages`: messages oldest first, with `id`, `parent_id` (set for thread replies), `body`, `created_at`, `edited_at`, `author` and `quote`. `quote` is `null` unless the message is a [reply that quotes another one](@/docs/using/chatting.md#reply-to-a-message). Then it is `{"id": 123, "deleted": false}`, where `id` is the quoted message. If that message was deleted, `id` is `null` and `deleted` is `true`. If it never reached this server, `id` is `null` and `deleted` is `false`. Use `limit` (default 50, at most 100), and `before` or `after` with a message id to page. The answer's `has_more` says whether more lie beyond the page. Only the names and ids of people are shown, never their email addresses.
+- `POST /api/v1/channels/{id}/messages` with `{"body": "…"}`, or `{"body": "…", "thread_id": 123}` to reply in a thread. Add `"quote_id": 123` to quote a message of the same channel, or of the same thread for a thread reply. Any other id is refused with `invalid_request`. It answers `201` with the new message and the bot's id in `bot_id`.
 
 ```sh
 curl -X POST -H "Authorization: Bearer $SIDEPORCH_TOKEN" -H "Content-Type: application/json" \

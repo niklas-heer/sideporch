@@ -6,7 +6,7 @@ weight = 4
 
 ## Activity
 
-**Activity** collects what's addressed to you: messages that mention you (or `@channel` and `@here` in your channels), and replies in threads you're part of. It's the place to catch up after time away.
+**Activity** collects what's addressed to you: messages that mention you (or `@channel` and `@here` in your channels), replies that quote you, and replies in threads you're part of. A message that does several of these is listed once. It's the place to catch up after time away.
 
 At the top, **Threads you follow** lists the threads you wrote in, chose to follow, or started once someone replied, without the ones you unfollowed. A plain post nobody has answered isn't a thread yet. Threads with replies you haven't read come first, marked **New replies**; the rest follow, most recent first. Opening a thread marks it read. Follow a thread without replying from its panel or the message's menu, and unfollow it the same way: its replies stop reaching you, but a mention still does, and replying in it follows it again.
 
@@ -32,4 +32,4 @@ The clock next to **Send** schedules a message for later instead of sending it n
 
 ## Notifications
 
-Push notifications cover direct messages, mentions and replies in your threads, and arrive while you're not looking at Sideporch. See [Phones and notifications](@/docs/using/phones.md) to turn them on. While Sideporch is open, it can play a [sound](@/docs/using/phones.md#sounds) instead. Mute noisy channels from their menu: they stay in your sidebar without notifying you. To stop notifications and sounds for a while, or every night, use [pauses and quiet hours](@/docs/using/phones.md#pauses-and-quiet-hours).
+Push notifications cover direct messages, mentions, replies that quote you and replies in your threads, and arrive while you're not looking at Sideporch. See [Phones and notifications](@/docs/using/phones.md) to turn them on. While Sideporch is open, it can play a [sound](@/docs/using/phones.md#sounds) instead. Mute noisy channels from their menu: they stay in your sidebar without notifying you. To stop notifications and sounds for a while, or every night, use [pauses and quiet hours](@/docs/using/phones.md#pauses-and-quiet-hours).

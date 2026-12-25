@@ -39,10 +39,22 @@ Code blocks marked ` ```mermaid ` are drawn as diagrams with [Mermaid](https://m
 
 Press <kbd>Enter</kbd> to send and <kbd>Shift</kbd> <kbd>Enter</kbd> for a new line. On phones, Enter makes a new line and the send button sends.
 
+## Reply to a message
+
+Choose **Reply** in a message's buttons or menu to answer it right in the conversation. Your message shows a short quote of the original above it, so people see what you mean. **Reply in thread** is for longer side conversations and works as before.
+
+- The bar above the message box shows who and what you're answering. The cross on it, or <kbd>Esc</kbd>, cancels the reply and keeps your text. The reply is still there after a reload.
+- From the keyboard, press <kbd>Shift</kbd> <kbd>↑</kbd> in an empty box to pick a message, and <kbd>Shift</kbd> <kbd>↑</kbd> or <kbd>↓</kbd> to move to another one.
+- Select a quote to go to the original. If it's further back, the conversation opens around it.
+- Whoever wrote the original is notified, as for a mention, unless they muted the channel. See [Activity](@/docs/using/keeping-up.md).
+- The quote always shows what the original says now. If the original is edited, the quote changes with it. If it's deleted, the quote says **Original message deleted** and its text is gone.
+
+You can reply this way in channels, direct messages, group conversations and threads, with files, GIFs and polls, and in messages you send later. A quote stays in its conversation: you can't quote a message from another channel, and a thread quotes only its own messages.
+
 ## Reactions, emoji and GIFs
 
 - **React** to a message with any emoji. The picker shows your favourites first; choose them in your [profile](@/docs/using/themes-and-profiles.md).
-- A message's buttons (react, reply in a thread, and its menu) show while you point at it, or once you <kbd>Tab</kbd> into it.
+- A message's buttons (react, reply, reply in a thread, and its menu) show while you point at it, or once you <kbd>Tab</kbd> into it.
 - **Write emoji** with the smiley beside the message box, in channels, in threads and while editing. The same picker opens, with your favourites and the team's emoji, and puts the emoji where your cursor is. In the picker, type to search, <kbd>Enter</kbd> takes the first match, and the arrow keys move between emoji. You can also type a name, such as `:tada:`.
 - **Custom emoji**: anyone allowed to can add the team's own, and use them in messages and reactions.
 - **GIFs** come from the team's own library, or from GIPHY or KLIPY if an admin [sets them up](@/docs/community/server/server-settings.md).

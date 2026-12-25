@@ -471,7 +471,7 @@ async fn badges_hover_cards_and_leveling_up_show_who_is_who() {
     let channel = mo.page(&format!("/c/{general}")).await;
     let mo_line = between(
         &channel,
-        &format!(r#"data-person-card="{mo_id}" class"#),
+        &format!(r#"data-person-card="{mo_id}" data-name class"#),
         "</div>",
     );
     assert!(
@@ -481,7 +481,7 @@ async fn badges_hover_cards_and_leveling_up_show_who_is_who() {
     let admin_id = admin.user_id().await;
     let admin_line = between(
         &channel,
-        &format!(r#"data-person-card="{admin_id}" class"#),
+        &format!(r#"data-person-card="{admin_id}" data-name class"#),
         "</div>",
     );
     assert!(admin_line.contains(">Admin<"), "{admin_line}");

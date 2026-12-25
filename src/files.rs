@@ -204,6 +204,8 @@ pub fn clean_file_name(raw: &str) -> String {
 pub struct MessageInput {
     pub body: String,
     pub parent_id: Option<i64>,
+    /// The message this one answers.
+    pub quote_id: Option<i64>,
     pub files: Vec<Upload>,
     /// A GIF from the GIF picker.
     pub gif: Option<crate::routes::GifPosted>,
@@ -219,6 +221,8 @@ struct PlainMessage {
     #[serde(default)]
     body: String,
     parent_id: Option<i64>,
+    #[serde(default, deserialize_with = "optional_id")]
+    quote_id: Option<i64>,
     gif: Option<String>,
     gif_url: Option<String>,
     gif_title: Option<String>,
@@ -226,6 +230,26 @@ struct PlainMessage {
     gif_height: Option<u32>,
     send_at: Option<String>,
     client_nonce: Option<String>,
+}
+
+/// Reads the id of the message a form answers. The field is empty when it
+/// answers none; anything else must be an id, so a reply never loses what
+/// it answers without a word.
+pub fn optional_id<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<i64>, D::Error> {
+    let text = Option::<String>::deserialize(deserializer)?.unwrap_or_default();
+    parse_id(&text).map_err(serde::de::Error::custom)
+}
+
+fn parse_id(text: &str) -> Result<Option<i64>, AppError> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(None);
+    }
+    text.parse()
+        .map(Some)
+        .map_err(|_| AppError::bad_request("The message you're replying to isn't valid."))
 }
 
 /// A send's id, if it has one, which must have the shape a browser makes.
@@ -254,6 +278,7 @@ impl FromRequest<AppState> for MessageInput {
             return Ok(Self {
                 body: plain.body,
                 parent_id: plain.parent_id,
+                quote_id: plain.quote_id,
                 files: Vec::new(),
                 client_nonce: send_id(plain.client_nonce)?,
                 gif: plain
@@ -275,6 +300,7 @@ impl FromRequest<AppState> for MessageInput {
         let mut input = Self {
             body: String::new(),
             parent_id: None,
+            quote_id: None,
             files: Vec::new(),
             gif: None,
             send_at: None,
@@ -293,6 +319,9 @@ impl FromRequest<AppState> for MessageInput {
                 "parent_id" => {
                     let text = field.text().await.map_err(bad_upload)?;
                     input.parent_id = text.trim().parse().ok();
+                }
+                "quote_id" => {
+                    input.quote_id = parse_id(&field.text().await.map_err(bad_upload)?)?;
                 }
                 "files" => {
                     let name = clean_file_name(field.file_name().unwrap_or("file"));

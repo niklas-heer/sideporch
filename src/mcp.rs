@@ -280,7 +280,7 @@ fn context_tools(schemas: &Schemas) -> Vec<Value> {
         tool(
             "read_messages",
             "Read a channel",
-            "The newest messages of a public channel, oldest first, to see what an automation will react to.",
+            "The newest messages of a public channel, oldest first, to see what an automation will react to. `quote` names the message one answers, if any.",
             &object(
                 &json!({ "channel": { "type": "string" }, "limit": { "type": "integer", "minimum": 1, "maximum": 50 } }),
                 &["channel"],
@@ -714,6 +714,7 @@ async fn context_tool(context: &Context<'_>, name: &str, params: &Value) -> Tool
                         "author": author,
                         "text": message.body,
                         "replies": message.reply_count,
+                        "quote": message.quote.as_ref().map(crate::quotes::Quote::to_json),
                         "at": timestamp(message.created_at),
                     })
                 })

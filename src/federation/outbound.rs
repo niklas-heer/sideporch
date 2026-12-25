@@ -8,12 +8,13 @@ use rusqlite::Connection;
 
 use super::{
     data::{self, Own, Role, ShareStatus},
-    events::{Event, FileRef},
+    events::{Event, FileRef, QuoteRef},
 };
 use crate::{
     AppState,
     error::AppResult,
     now_ms,
+    quotes::Quote,
     store::{self, Author, Message},
 };
 
@@ -101,6 +102,17 @@ pub fn message_event(
         Some(parent) => Some(uid_of(conn, own, parent)?),
         None => None,
     };
+    let quote = match &message.quote {
+        None => None,
+        Some(Quote::Message(original)) => Some(QuoteRef {
+            uid: Some(uid_of(conn, own, original.id)?),
+            deleted: false,
+        }),
+        Some(quote) => Some(QuoteRef {
+            uid: None,
+            deleted: *quote == Quote::Deleted,
+        }),
+    };
     Ok(Event::Message {
         channel,
         uid: uid_of(conn, own, message.id)?,
@@ -125,6 +137,7 @@ pub fn message_event(
             })
             .collect(),
         created_at: message.created_at,
+        quote,
     })
 }
 
