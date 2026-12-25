@@ -27,7 +27,7 @@ Passkeys need Sideporch opened by a name (like `chat.example.com` over HTTPS, or
 
 ## Limits on guessing
 
-After **10 wrong passwords from one address** within 15 minutes, signing in from there waits until the 15 minutes have passed. After **20 wrong passwords for one account** from anywhere, that account waits too. The second limit is higher, so others can't easily lock someone out. Authenticator codes allow five tries per sign-in, and passkeys and email links can't be guessed.
+After **10 wrong passwords from one address** within 15 minutes, signing in from there waits until the 15 minutes have passed. After **20 wrong passwords for one account** from anywhere, that account waits too. The second limit is higher, so others can't easily lock someone out. If Sideporch runs behind a reverse proxy, tell it [where to find visitors' addresses](@/docs/get-started/run-on-a-server.md#put-it-behind-https); until then it allows 200 wrong passwords from the proxy's address, since everyone shares it. Authenticator codes allow five tries per sign-in, and passkeys and email links can't be guessed.
 
 ## What signing in takes
 

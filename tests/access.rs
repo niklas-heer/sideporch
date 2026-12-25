@@ -71,6 +71,26 @@ async fn sign_up(server: &Server, address: &str, username: &str) -> (Browser, re
 }
 
 #[tokio::test]
+async fn a_proxy_nobody_named_does_not_lock_everyone_out() {
+    // Everyone behind it comes from its address, here 127.0.0.1.
+    let server = common::start().await;
+    admin(&server).await;
+    let visitor = Browser::anonymous(&server);
+    for guess in 0..12 {
+        let form = [
+            ("username", format!("nobody{guess}")),
+            ("password", "guess".to_owned()),
+        ];
+        let form = form.each_ref().map(|(name, value)| (*name, value.as_str()));
+        let response = visitor.post("/login", &form).await;
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    }
+    let form = [("username", "ada"), ("password", "correct horse")];
+    let response = visitor.post("/login", &form).await;
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+}
+
+#[tokio::test]
 async fn wrong_passwords_pause_signing_in_by_address_and_by_account() {
     let server = start_behind_proxy().await;
     admin(&server).await;

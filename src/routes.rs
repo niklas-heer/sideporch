@@ -309,9 +309,10 @@ async fn login(
         .as_deref()
         .and_then(auth::safe_next)
         .map(ToOwned::to_owned);
+    let per_address = state.access.sign_in_limit(address);
     let from_address = address.map(Counted::FailedSignIn);
     let as_account = Counted::FailedSignInAs(username.to_lowercase());
-    let paused = sign_in_paused(&state, from_address.as_ref(), &as_account);
+    let paused = sign_in_paused(&state, from_address.as_ref(), per_address, &as_account);
     if let Some(wait) = paused {
         let error = format!(
             "Too many wrong passwords. Try again in {}.",
@@ -397,15 +398,11 @@ async fn login(
 fn sign_in_paused(
     state: &AppState,
     from_address: Option<&Counted>,
+    per_address: access::Limit,
     as_account: &Counted,
 ) -> Option<std::time::Duration> {
     from_address
-        .and_then(|counted| {
-            state
-                .access
-                .check(counted, access::SIGN_IN_PER_ADDRESS)
-                .err()
-        })
+        .and_then(|counted| state.access.check(counted, per_address).err())
         .or_else(|| {
             state
                 .access

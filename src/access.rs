@@ -43,6 +43,13 @@ pub const SIGN_IN_PER_ADDRESS: Limit = Limit {
     max: 10,
     window: Duration::from_mins(15),
 };
+/// The same for an address many people may share: a reverse proxy the admin
+/// didn't name, or a router. With the lower limit, ten wrong passwords would
+/// keep everyone out.
+pub const SIGN_IN_PER_SHARED_ADDRESS: Limit = Limit {
+    max: 200,
+    window: Duration::from_mins(15),
+};
 /// Failed password sign-ins for one account, from anywhere. Higher than
 /// per address, so others can't easily lock someone out.
 pub const SIGN_IN_PER_ACCOUNT: Limit = Limit {
@@ -92,6 +99,14 @@ pub enum Counted {
     PasskeyCreate(IpAddr),
     /// Requests made with one bot API token, by its row id.
     ApiToken(i64),
+}
+
+/// Whether `address` is this machine or in a private network.
+const fn is_local(address: IpAddr) -> bool {
+    match address {
+        IpAddr::V4(v4) => v4.is_loopback() || v4.is_private() || v4.is_link_local(),
+        IpAddr::V6(v6) => v6.is_loopback() || v6.is_unique_local() || v6.is_unicast_link_local(),
+    }
 }
 
 /// A range of addresses, such as `203.0.113.0/24` or one address.
@@ -295,6 +310,17 @@ impl Access {
             .extensions
             .get::<ConnectInfo<SocketAddr>>()
             .map(|info| normalize(info.0.ip()))
+    }
+
+    /// How many wrong passwords `address` gets. Without a header that names
+    /// visitors, a connection from this machine or a private network is
+    /// likely a proxy with everyone behind it.
+    pub fn sign_in_limit(&self, address: Option<IpAddr>) -> Limit {
+        if self.header.is_none() && address.is_some_and(is_local) {
+            SIGN_IN_PER_SHARED_ADDRESS
+        } else {
+            SIGN_IN_PER_ADDRESS
+        }
     }
 
     /// `Err` with how long to wait when `what` reached `limit`.
