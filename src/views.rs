@@ -1019,7 +1019,9 @@ fn composer(
                 input type="hidden" name="parent_id" value=(parent);
             }
             ul data-file-list class="mb-1.5 hidden flex-wrap gap-1.5 px-1 text-sm" {}
-            div class="composer-box flex items-end gap-1 rounded-2xl border border-line bg-white p-1.5 focus-within:border-accent dark:border-night-line dark:bg-night-2 dark:focus-within:border-accent" {
+            // Where the box is narrow, on phones and in the thread panel, the
+            // text gets a row of its own above the buttons.
+            div class="@container" { div class="composer-box flex flex-wrap items-end gap-1 rounded-2xl border border-line bg-white p-1.5 focus-within:border-accent dark:border-night-line dark:bg-night-2 dark:focus-within:border-accent" {
                 @if may_upload {
                     label class="cursor-pointer rounded-lg p-2 text-muted hover:bg-screen hover:text-ink focus-within:bg-screen dark:text-haint dark:hover:bg-night" title="Attach files or images (you can also paste or drop them)" {
                         input type="file" name="files" multiple class="sr-only" aria-label="Attach files";
@@ -1036,8 +1038,13 @@ fn composer(
                         (icon(icons::CHART_BAR_HORIZONTAL, "h-5 w-5"))
                     }
                 }
+                button type="button" data-emoji-button hidden title="Add emoji" aria-label="Add emoji" aria-haspopup="dialog"
+                    class="rounded-lg p-2 text-muted hover:bg-screen hover:text-ink dark:text-haint dark:hover:bg-night" {
+                    (icon(icons::SMILEY, "h-5 w-5"))
+                }
+                span class="flex-1 @lg:hidden" {}
                 textarea name="body" rows="1" maxlength="10000" aria-label=(label) placeholder=(label)
-                    class="max-h-48 min-h-6 flex-1 resize-none bg-transparent px-1 py-1.5 leading-6 outline-hidden placeholder:text-muted dark:placeholder:text-haint" {}
+                    class="order-first max-h-48 min-h-6 min-w-0 grow basis-full resize-none bg-transparent px-2 py-1.5 @lg:order-none @lg:basis-0 @lg:px-1 leading-6 outline-hidden placeholder:text-muted dark:placeholder:text-haint" {}
                 @if dictation {
                     button type="button" data-dictate hidden title="Dictate" aria-label="Dictate" aria-pressed="false"
                         class="rounded-lg p-2 text-muted hover:bg-screen hover:text-ink aria-pressed:bg-red-100 aria-pressed:text-red-700 dark:text-haint dark:hover:bg-night dark:aria-pressed:bg-red-950 dark:aria-pressed:text-red-300" {
@@ -1051,7 +1058,7 @@ fn composer(
                 button type="submit" class="btn px-3" aria-label="Send" title="Send (Enter)" {
                     (icon(icons::PAPER_PLANE_RIGHT, "h-5 w-5"))
                 }
-            }
+            } }
             p class="mt-1 hidden px-1 text-xs text-red-700 dark:text-red-300" data-composer-error role="alert" {}
             p class="mt-0.5 flex h-4 items-center gap-1.5 truncate px-1 text-xs text-muted dark:text-haint" data-typing aria-live="polite" {}
         }
@@ -1814,7 +1821,7 @@ fn picker_section(title: &str, choices: &[(String, String)], submit: bool) -> Ma
                     @for (name, html) in choices {
                         button type=(if submit { "submit" } else { "button" }) name=[submit.then_some("emoji")] value=[submit.then_some(name.as_str())]
                             data-emoji=(name) data-keywords=(name) title={ ":" (name) ":" } aria-label=(name)
-                            class="flex h-8 items-center justify-center rounded-md text-xl hover:bg-screen dark:hover:bg-night" {
+                            class="flex h-8 scroll-mt-8 items-center justify-center rounded-md text-xl outline-offset-[-2px] hover:bg-screen dark:hover:bg-night" {
                             (PreEscaped(html))
                         }
                     }
@@ -1824,14 +1831,15 @@ fn picker_section(title: &str, choices: &[(String, String)], submit: bool) -> Ma
     }
 }
 
-/// One shared picker per page, opened next to a message by app.js. Your
+/// One shared picker per page, opened by app.js next to a message to react,
+/// or above a message box to write an emoji. Your
 /// emoji and custom emoji are rendered here; the full catalog loads when
 /// the picker first opens.
 fn emoji_picker(ctx: &Context, favorites: &[String]) -> Markup {
     let yours = emoji_buttons(ctx, favorites.iter().map(String::as_str));
     let custom = emoji_buttons(ctx, ctx.custom_emoji.keys().map(String::as_str));
     html! {
-        div id="emoji-picker" popover
+        div id="emoji-picker" popover role="dialog" aria-label="Pick an emoji"
             class="m-0 flex max-h-[26rem] w-80 flex-col rounded-xl border border-line bg-white shadow-xl dark:border-night-line dark:bg-night-2 dark:text-haint-2" {
             div class="border-b border-line p-2 dark:border-night-line" {
                 label for="emoji-search" class="sr-only" { "Search emoji" }
@@ -1844,6 +1852,7 @@ fn emoji_picker(ctx: &Context, favorites: &[String]) -> Markup {
                 (picker_section("Custom", &custom, false))
                 div data-emoji-catalog {}
                 p data-emoji-empty hidden class="px-1 py-6 text-center text-sm text-muted dark:text-haint" { "No emoji found." }
+                p data-emoji-count role="status" class="sr-only" {}
             }
             div class="flex justify-between border-t border-line px-3 py-1.5 text-xs dark:border-night-line" {
                 a href="/settings/profile" class="text-muted hover:underline dark:text-haint" { "Choose your favorites" }

@@ -43,6 +43,7 @@ Press <kbd>Enter</kbd> to send and <kbd>Shift</kbd> <kbd>Enter</kbd> for a new l
 
 - **React** to a message with any emoji. The picker shows your favourites first; choose them in your [profile](@/docs/using/themes-and-profiles.md).
 - A message's buttons (react, reply in a thread, and its menu) show while you point at it, or once you <kbd>Tab</kbd> into it.
+- **Write emoji** with the smiley beside the message box, in channels, in threads and while editing. The same picker opens, with your favourites and the team's emoji, and puts the emoji where your cursor is. In the picker, type to search, <kbd>Enter</kbd> takes the first match, and the arrow keys move between emoji. You can also type a name, such as `:tada:`.
 - **Custom emoji**: anyone allowed to can add the team's own, and use them in messages and reactions.
 - **GIFs** come from the team's own library, or from GIPHY or KLIPY if an admin [sets them up](@/docs/community/server/server-settings.md).
 

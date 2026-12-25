@@ -1285,6 +1285,11 @@
       if (addFiles(files)) event.preventDefault();
     });
     form.querySelector("[data-gif-button]")?.addEventListener("click", (event) => openGifs(form, event.currentTarget));
+    const emojiButton = form.querySelector("[data-emoji-button]");
+    if (emojiButton && openEmojiFor) {
+      emojiButton.hidden = false;
+      emojiButton.addEventListener("click", () => openEmojiFor(textarea, emojiButton));
+    }
     const scheduleButton = form.querySelector("[data-schedule-button]");
     if (scheduleButton) {
       scheduleButton.hidden = false;
@@ -1408,7 +1413,19 @@
     const search = picker.querySelector("[data-emoji-search]");
     const scroll = picker.querySelector("[data-emoji-scroll]");
     const empty = picker.querySelector("[data-emoji-empty]");
+    const count = picker.querySelector("[data-emoji-count]");
     let catalog = null;
+    picker.tabIndex = -1;
+
+    // Tab reaches the emoji as one stop; arrow keys move between them.
+    let stop = null;
+    const moveStop = (button) => {
+      if (stop) stop.tabIndex = -1;
+      stop = button ?? null;
+      if (stop) stop.tabIndex = 0;
+    };
+    const shownEmoji = () => [...picker.querySelectorAll("[data-emoji]")].filter((button) => !button.hidden && !button.closest("[hidden]"));
+    for (const button of picker.querySelectorAll("[data-emoji]")) button.tabIndex = -1;
 
     // All standard emoji, loaded once, the first time the picker opens.
     const loadCatalog = () => {
@@ -1429,11 +1446,12 @@
             for (const [name, glyph, keywords] of category.emoji) {
               const button = document.createElement("button");
               button.type = "button";
+              button.tabIndex = -1;
               button.dataset.emoji = name;
               button.dataset.keywords = `${name} ${keywords}`.toLowerCase();
               button.title = `:${name}:`;
               button.setAttribute("aria-label", name.replace(/_/g, " "));
-              button.className = "flex h-8 items-center justify-center rounded-md text-xl hover:bg-screen dark:hover:bg-night";
+              button.className = "flex h-8 scroll-mt-8 items-center justify-center rounded-md text-xl outline-offset-[-2px] hover:bg-screen dark:hover:bg-night";
               button.textContent = glyph;
               grid.append(button);
             }
@@ -1471,39 +1489,119 @@
         shown += visible;
       }
       empty.hidden = shown > 0;
+      if (count) count.textContent = query ? `${shown} emoji found` : "";
+      moveStop(shownEmoji()[0]);
     };
     search.addEventListener("input", filter);
     search.addEventListener("keydown", (event) => {
+      if (event.key === "ArrowDown" && stop) {
+        event.preventDefault();
+        stop.focus();
+      }
       if (event.key !== "Enter") return;
       event.preventDefault();
-      const first = [...picker.querySelectorAll("[data-emoji]")].find((button) => !button.hidden && !button.closest("[hidden]"));
-      first?.click();
+      shownEmoji()[0]?.click();
     });
+    scroll.addEventListener("keydown", (event) => {
+      const from = event.target.closest("[data-emoji]");
+      if (!from || !event.key.startsWith("Arrow")) return;
+      event.preventDefault();
+      const shown = shownEmoji();
+      const at = shown.indexOf(from);
+      const step = event.key === "ArrowDown" || event.key === "ArrowRight" ? 1 : -1;
+      let to = shown[at + step];
+      if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+        // The nearest one in the next row, which may be another section's.
+        const { top, left } = from.getBoundingClientRect();
+        const away = (button) => Math.abs(button.getBoundingClientRect().left - left);
+        let index = at + step;
+        while (shown[index] && shown[index].getBoundingClientRect().top === top) index += step;
+        const row = shown[index]?.getBoundingClientRect().top;
+        to = shown[index];
+        for (; shown[index]?.getBoundingClientRect().top === row && to; index += step) {
+          if (away(shown[index]) < away(to)) to = shown[index];
+        }
+      }
+      if (to) {
+        moveStop(to);
+        to.focus();
+      } else if (step < 0) {
+        search.focus();
+      }
+    });
+
+    // What happens with the chosen emoji's button, and where the picker sits.
+    let choose = () => {};
+    let place = () => {};
+    const open = (trigger, onChoice, onPlace) => {
+      choose = onChoice;
+      place = onPlace;
+      search.value = "";
+      filter();
+      scroll.scrollTop = 0;
+      picker.style.cssText = "";
+      markOpener(picker, trigger);
+      picker.showPopover();
+      loadCatalog().then(filter);
+      place();
+    };
+    window.addEventListener("resize", () => picker.matches(":popover-open") && place());
 
     document.addEventListener("click", (event) => {
       const trigger = event.target.closest("a[data-react]");
       if (!trigger) return;
       event.preventDefault();
-      picker.dataset.message = trigger.dataset.react;
-      search.value = "";
-      filter();
-      scroll.scrollTop = 0;
-      markOpener(picker, trigger);
-      picker.showPopover();
-      loadCatalog().then(filter);
+      const message = trigger.dataset.react;
+      open(trigger, (choice) => sendReaction(app.dataset.channel, message, choice.dataset.emoji), () => {
+        const box = trigger.getBoundingClientRect();
+        const top = Math.min(box.bottom + 6, innerHeight - picker.offsetHeight - 8);
+        const left = Math.max(8, Math.min(box.right - picker.offsetWidth, innerWidth - picker.offsetWidth - 8));
+        picker.style.top = `${Math.max(8, top)}px`;
+        picker.style.left = `${left}px`;
+      });
       search.focus();
-      const box = trigger.getBoundingClientRect();
-      const top = Math.min(box.bottom + 6, innerHeight - picker.offsetHeight - 8);
-      const left = Math.max(8, Math.min(box.right - picker.offsetWidth, innerWidth - picker.offsetWidth - 8));
-      picker.style.top = `${Math.max(8, top)}px`;
-      picker.style.left = `${left}px`;
     });
     picker.addEventListener("click", (event) => {
       const choice = event.target.closest("[data-emoji]");
       if (!choice) return;
       picker.hidePopover();
-      sendReaction(app.dataset.channel, picker.dataset.message, choice.dataset.emoji);
+      choose(choice);
     });
+
+    openEmojiFor = (textarea, trigger) => {
+      // Escape gives the focus back to the button.
+      trigger.focus();
+      open(trigger, (choice) => insertEmoji(textarea, choice), () => {
+        const box = trigger.getBoundingClientRect();
+        // Clear of the text, which may be on the row above the button.
+        const top = Math.min(box.top, textarea.getBoundingClientRect().top);
+        const above = top - 16;
+        const below = innerHeight - box.bottom - 16;
+        const up = above >= 320 || above >= below;
+        // Anchored on the button's side, so it doesn't move as it fills.
+        picker.style.bottom = up ? `${innerHeight - top + 8}px` : "auto";
+        picker.style.top = up ? "auto" : `${box.bottom + 8}px`;
+        picker.style.maxHeight = `min(26rem, ${Math.max(160, up ? above : below)}px)`;
+        picker.style.left = `${Math.max(8, Math.min(box.left, innerWidth - picker.offsetWidth - 8))}px`;
+      });
+      // Focusing the search field on a phone would bring up the keyboard
+      // over the emoji.
+      (touch ? picker : search).focus();
+    };
+  }
+
+  // Opens the emoji picker for a text field, once setupReactions has it.
+  let openEmojiFor = null;
+
+  // Puts an emoji where the caret is, or over the selected text, as if
+  // typed: undo takes it back out. Custom emoji go in as `:name:`.
+  function insertEmoji(textarea, choice) {
+    if (!textarea.isConnected) return;
+    const text = choice.querySelector("img") ? `:${choice.dataset.emoji}:` : choice.textContent.trim();
+    textarea.focus();
+    if (document.execCommand("insertText", false, text)) return;
+    textarea.setRangeText(text, textarea.selectionStart, textarea.selectionEnd, "end");
+    textarea.dispatchEvent(new Event("input", { bubbles: true }));
   }
 
   // A message's menu: edit, pin, save, copy a link and delete, in place.
@@ -1741,6 +1839,19 @@
     save.className = "btn px-2 py-1 text-xs";
     save.textContent = "Save";
     row.append(hint, cancel, save);
+    const smiley = document.querySelector("[data-emoji-button] svg, a[data-react] svg")?.cloneNode(true);
+    if (openEmojiFor && smiley) {
+      const emoji = document.createElement("button");
+      emoji.type = "button";
+      emoji.className = "-ml-1.5 shrink-0 rounded-lg p-1.5 hover:bg-screen hover:text-ink dark:hover:bg-night";
+      emoji.title = "Add emoji";
+      emoji.setAttribute("aria-label", "Add emoji");
+      emoji.setAttribute("aria-haspopup", "dialog");
+      smiley.setAttribute("class", "h-5 w-5");
+      emoji.append(smiley);
+      emoji.addEventListener("click", () => openEmojiFor(textarea, emoji));
+      row.prepend(emoji);
+    }
     form.append(textarea, row);
     const close = () => {
       form.remove();

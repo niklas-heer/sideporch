@@ -584,3 +584,25 @@ async fn automations_are_sandboxed_and_bounded() {
     );
     assert!(!admin.page("/automations").await.contains("Spinner"));
 }
+
+#[tokio::test]
+async fn message_boxes_offer_the_emoji_picker() {
+    let server = start().await;
+    let admin = admin(&server).await;
+    let general = home_channel(&admin).await;
+    admin.send(general, "Hello :tada:", None).await;
+    let page = admin.page(&format!("/c/{general}")).await;
+    // app.js shows the button; without scripts it would do nothing.
+    assert_eq!(page.matches("data-emoji-button hidden").count(), 1);
+    assert_eq!(page.matches(r#"id="emoji-picker""#).count(), 1);
+    assert!(page.contains(r#"role="dialog" aria-label="Pick an emoji""#));
+
+    let message = common::last_message_id(&page);
+    let thread = admin.page(&format!("/c/{general}/t/{message}")).await;
+    assert_eq!(thread.matches("data-emoji-button hidden").count(), 2);
+    assert_eq!(
+        thread.matches(r#"id="emoji-picker""#).count(),
+        1,
+        "both message boxes and reactions share one picker"
+    );
+}
