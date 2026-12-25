@@ -173,15 +173,20 @@ pub fn compile(source: &str, libraries: &Libraries) -> Result<Arc<Program>, Stri
     let sources = sources(source, libraries)?;
     match compile_with_options(&sources, ROOT, &options(false)) {
         Ok(program) if problems(&program).is_empty() => Ok(program),
-        // Only a script that doesn't load needs the slower analysis.
-        _ => Err(lint(source, libraries)
-            .into_iter()
-            .find(|found| found.severity == Severity::Error)
-            .map_or_else(
-                || "the script does not compile".to_owned(),
-                |found| format!("line {}: {}", found.line, found.message),
-            )),
+        _ => Err(first_error(source, libraries)),
     }
+}
+
+/// The first thing wrong with a script that doesn't compile. Only those
+/// need the slower analysis.
+fn first_error(source: &str, libraries: &Libraries) -> String {
+    lint(source, libraries)
+        .into_iter()
+        .find(|found| found.severity == Severity::Error)
+        .map_or_else(
+            || "the script does not compile".to_owned(),
+            |found| format!("line {}: {}", found.line, found.message),
+        )
 }
 
 /// Something the compiler accepts but Sideporch can't work with, and the
@@ -506,22 +511,24 @@ pub struct TestResult {
 
 /// Runs the `test` blocks of a script that compiles. Tests never reach
 /// Sideporch: they answer host functions themselves, with `mock`.
-pub fn run_tests(source: &str, libraries: &Libraries) -> Vec<TestResult> {
-    let program = sources(source, libraries)
-        .ok()
-        .and_then(|sources| compile_with_options(&sources, ROOT, &options(true)).ok());
-    let Some(program) = program else {
-        return Vec::new();
-    };
-    run_tests_with(&program, limits(TEST_FUEL), &FuzzOptions::sample())
-        .results
-        .iter()
-        .map(|result| TestResult {
-            name: result.name.clone(),
-            passed: result.passed,
-            error: (!result.passed).then(|| failure(&program, result)),
-        })
-        .collect()
+///
+/// # Errors
+///
+/// Fails, and runs none of them, if one of the tests doesn't compile.
+pub fn run_tests(source: &str, libraries: &Libraries) -> Result<Vec<TestResult>, String> {
+    let program = compile_with_options(&sources(source, libraries)?, ROOT, &options(true))
+        .map_err(|_| first_error(source, libraries))?;
+    Ok(
+        run_tests_with(&program, limits(TEST_FUEL), &FuzzOptions::sample())
+            .results
+            .iter()
+            .map(|result| TestResult {
+                name: result.name.clone(),
+                passed: result.passed,
+                error: (!result.passed).then(|| failure(&program, result)),
+            })
+            .collect(),
+    )
 }
 
 /// Why a test failed, with the values a failed `assert_eq` compared.

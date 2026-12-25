@@ -109,7 +109,7 @@ fn the_examples_are_clean_and_pass_their_tests() {
     for source in [EXAMPLE, LIBRARY_EXAMPLE] {
         assert!(messages(source).is_empty(), "{:?}", messages(source));
         assert_eq!(check::format(source).unwrap(), source);
-        let tests = check::run_tests(source, &Libraries::default());
+        let tests = check::run_tests(source, &Libraries::default()).unwrap();
         assert!(!tests.is_empty() && tests.iter().all(|test| test.passed));
     }
 }
@@ -540,7 +540,7 @@ fn offers_fixes_with_offsets_for_the_browser() {
 #[test]
 fn runs_the_scripts_own_tests() {
     let source = "import sideporch\npure fn double(n: Int) -> Int { n * 2 }\ntest \"right\" { assert_eq(double(2), 4) }\ntest \"wrong\" {\n    assert_eq(double(2), 5)\n}\ntest \"needs a mock\" { sideporch.log(\"hi\") }";
-    let tests = check::run_tests(source, &Libraries::default());
+    let tests = check::run_tests(source, &Libraries::default()).unwrap();
     let named = |name: &str| tests.iter().find(|test| test.name == name).unwrap();
     assert!(named("right").passed);
     let wrong = named("wrong").error.clone().unwrap();
@@ -549,6 +549,16 @@ fn runs_the_scripts_own_tests() {
         "{wrong}"
     );
     assert!(!named("needs a mock").passed);
+
+    // One that doesn't compile keeps all of them from running, so it is
+    // never taken for a pass.
+    let broken = format!("{source}\ntest \"broken\" {{ assert_eq(missing(), 1) }}");
+    assert!(check::compile(&broken, &Libraries::default()).is_ok());
+    let error = check::run_tests(&broken, &Libraries::default()).unwrap_err();
+    assert!(
+        error.starts_with("line 8: ") && error.contains("missing"),
+        "{error}"
+    );
 }
 
 #[test]

@@ -154,18 +154,26 @@ pub fn export(all: &[Automation], chosen: &[i64]) -> Bundle {
         .filter(|automation| automation.kind == KIND_LIBRARY)
         .map(|automation| automation.name.as_str())
         .collect();
+    // A script only loads libraries in its own language.
+    let needed = |automation: &Automation| {
+        let language = automation.language;
+        libraries_required(language, &automation.source)
+            .into_iter()
+            .map(move |name| (language, name))
+    };
     // Libraries can need libraries too.
-    let mut pending: Vec<String> = picked
+    let mut pending: Vec<(Language, String)> = picked
         .iter()
-        .flat_map(|automation| libraries_required(automation.language, &automation.source))
+        .flat_map(|automation| needed(automation))
         .collect();
-    while let Some(name) = pending.pop() {
-        if let Some(library) = all
-            .iter()
-            .find(|automation| automation.kind == KIND_LIBRARY && automation.name == name)
-            && libraries.insert(library.name.as_str())
+    while let Some((language, name)) = pending.pop() {
+        if let Some(library) = all.iter().find(|automation| {
+            automation.kind == KIND_LIBRARY
+                && automation.language == language
+                && automation.name == name
+        }) && libraries.insert(library.name.as_str())
         {
-            pending.extend(libraries_required(library.language, &library.source));
+            pending.extend(needed(library));
         }
     }
     let mut items: Vec<Item> = all
@@ -487,6 +495,30 @@ mod tests {
         let text = serde_json::to_string(&bundle).unwrap_or_default();
         assert!(!text.contains("secret-token"));
         assert_eq!(file_name(&bundle.items), "deploys.sideporch.json");
+    }
+
+    #[test]
+    fn exports_no_library_in_another_language() {
+        let all = [
+            Automation {
+                language: Language::Morrow,
+                ..automation(
+                    1,
+                    KIND_LIBRARY,
+                    "flowers",
+                    "pub fn name() -> String { \"\" }",
+                )
+            },
+            automation(
+                2,
+                KIND_AUTOMATION,
+                "Garden",
+                "local f = require(\"flowers\")",
+            ),
+        ];
+        let bundle = export(&all, &[2]);
+        assert_eq!(bundle.items.len(), 1);
+        assert_eq!(bundle.version, 1);
     }
 
     #[test]

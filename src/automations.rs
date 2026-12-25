@@ -791,7 +791,14 @@ pub fn test(
         report.triggers = script.triggers();
         report.exports = script.exports().to_vec();
         if language == Language::Morrow {
-            report.tests = morrow::check::run_tests(source, &libraries);
+            match morrow::check::run_tests(source, &libraries) {
+                Ok(tests) => report.tests = tests,
+                Err(problem) => {
+                    outcome.error.get_or_insert_with(|| {
+                        format!("The tests didn't run, because one doesn't compile: {problem}")
+                    });
+                }
+            }
         }
         if outcome.error.is_none() {
             let (simulated, response, called) = simulate(script, trigger);
