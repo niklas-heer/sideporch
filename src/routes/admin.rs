@@ -41,6 +41,7 @@ async fn system_page(user: CurrentUser, State(state): State<AppState>) -> AppRes
         .await
         .map_err(AppError::internal)?;
     let counts = state.db.call(|conn| store::counts(conn)).await?;
+    let findings = crate::checkup::findings(&state, &snapshot).await?;
     let sidebar = shell_data(&state, user.id).await?;
     let shell = Shell {
         user: &user,
@@ -53,6 +54,7 @@ async fn system_page(user: CurrentUser, State(state): State<AppState>) -> AppRes
         &views::admin::SystemView {
             samples: &state.monitor.samples(),
             snapshot: &snapshot,
+            findings: &findings,
             counts: &counts,
             started_at: state.monitor.started_at(),
             running_automations: running,

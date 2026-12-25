@@ -21,4 +21,4 @@ Sideporch fetches a preview (title, description, picture) for links in messages,
 
 ## The system page
 
-**Admin → System** shows how the server is doing: CPU and memory over the last minutes, the sizes of the database and files, free disk space, and activity. Use it to see whether the server still fits; [How big a server](@/docs/community/server/server-size.md) has the numbers.
+**Admin → System** shows how the server is doing: CPU and memory over the last minutes, the sizes of the database and files, free disk space, and activity. **Worth a look** at the top lists what is missing or went wrong: a failed backup, backups that are off, a disk that is almost full, and settings for the public address or a proxy. A failed backup also shows in every admin's sidebar. Use it to see whether the server still fits; [How big a server](@/docs/community/server/server-size.md) has the numbers.

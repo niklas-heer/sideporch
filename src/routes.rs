@@ -256,6 +256,7 @@ pub fn sidebar_with_update(
     sidebar.sounds = crate::sounds::settings(conn, user_id)?.enabled;
     if is_admin {
         sidebar.update = updates.notice(conn, user_id, crate::now_ms())?;
+        sidebar.backup_failed = crate::checkup::backup_failed(conn)?;
     }
     Ok(sidebar)
 }

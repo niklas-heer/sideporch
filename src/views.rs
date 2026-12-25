@@ -610,6 +610,12 @@ fn sidebar(shell: &Shell<'_>, full_width: bool) -> Markup {
             @if let (true, Some(notice)) = (shell.user.is_admin, &shell.sidebar.update) {
                 (updates::notice(notice))
             }
+            @if shell.user.is_admin && shell.sidebar.backup_failed {
+                a href="/admin/backups" class="mx-3 mb-3 block rounded-xl bg-floor-2 p-3 text-sm text-haint-2 hover:text-white" {
+                    span class="block font-semibold text-white" { "The last backup failed" }
+                    "See what went wrong"
+                }
+            }
             @if let Some((level, unlocked)) = &shell.sidebar.level_up {
                 (level_up_note(*level, unlocked))
             }

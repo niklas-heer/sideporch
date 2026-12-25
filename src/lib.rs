@@ -12,6 +12,7 @@ mod automations;
 mod backup;
 mod blobs;
 mod bots;
+mod checkup;
 mod cloudflare;
 mod community;
 mod data_dir;

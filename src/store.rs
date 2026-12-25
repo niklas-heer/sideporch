@@ -144,6 +144,8 @@ pub struct Sidebar {
     pub activity: bool,
     /// A reminder to update Sideporch, for admins.
     pub update: Option<crate::updates::Notice>,
+    /// Whether the last backup failed, for admins.
+    pub backup_failed: bool,
     /// A trust level the person reached and hasn't been told about, with
     /// what it lets them do.
     pub level_up: Option<(u8, Vec<&'static str>)>,
@@ -1226,6 +1228,7 @@ pub fn sidebar(conn: &Connection, user_id: i64) -> AppResult<Sidebar> {
         direct,
         activity,
         update: None,
+        backup_failed: false,
         level_up: None,
         demo: None,
         paused: None,

@@ -8,7 +8,10 @@
 use std::{
     collections::HashMap,
     net::{IpAddr, SocketAddr},
-    sync::{Mutex, RwLock},
+    sync::{
+        Mutex, RwLock,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -78,6 +81,14 @@ pub const API_REQUESTS: Limit = Limit {
     max: 120,
     window: Duration::from_mins(1),
 };
+
+/// Headers proxies put visitors' addresses in.
+const PROXY_HEADERS: [&str; 4] = [
+    "x-forwarded-for",
+    "forwarded",
+    "x-real-ip",
+    "cf-connecting-ip",
+];
 
 /// The most entries a table in memory keeps before starting over, so floods
 /// can't use up memory.
@@ -236,6 +247,8 @@ impl Ban {
 pub struct Access {
     /// The header a trusted proxy puts the client's address in.
     header: Option<HeaderName>,
+    /// Whether a request came through a proxy nobody told us about.
+    unnamed_proxy: AtomicBool,
     counted: Mutex<HashMap<Counted, Vec<Instant>>>,
     bans: RwLock<Vec<Ban>>,
     /// When each account's address was last written down.
@@ -254,6 +267,7 @@ impl Access {
             .transpose()?;
         Ok(Self {
             header,
+            unnamed_proxy: AtomicBool::new(false),
             counted: Mutex::default(),
             bans: RwLock::default(),
             seen: Mutex::default(),
@@ -306,10 +320,24 @@ impl Access {
                 .and_then(|first| first.trim().parse().ok())
                 .map(normalize);
         }
-        parts
+        let peer = parts
             .extensions
             .get::<ConnectInfo<SocketAddr>>()
-            .map(|info| normalize(info.0.ip()))
+            .map(|info| normalize(info.0.ip()));
+        if peer.is_some_and(is_local)
+            && PROXY_HEADERS
+                .iter()
+                .any(|name| parts.headers.contains_key(*name))
+        {
+            self.unnamed_proxy.store(true, Ordering::Relaxed);
+        }
+        peer
+    }
+
+    /// Whether visitors come through a proxy whose header for their
+    /// addresses isn't set, since the server started.
+    pub fn unnamed_proxy(&self) -> bool {
+        self.unnamed_proxy.load(Ordering::Relaxed)
     }
 
     /// How many wrong passwords `address` gets. Without a header that names

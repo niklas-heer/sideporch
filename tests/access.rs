@@ -13,7 +13,7 @@
 
 mod common;
 
-use common::{Browser, Server, admin, start_behind_proxy};
+use common::{Browser, Server, admin, invite, start_behind_proxy};
 use reqwest::StatusCode;
 
 async fn open_sign_up(admin: &Browser) {
@@ -307,4 +307,39 @@ async fn repeated_messages_are_refused_and_reported_newcomers_pause() {
     let paused = newcomer.type_message(general, "Something new").await;
     assert_eq!(paused.status(), StatusCode::BAD_REQUEST);
     assert!(paused.text().await.unwrap().contains("posting is paused"));
+}
+
+#[tokio::test]
+async fn admins_see_what_needs_a_look() {
+    let server = common::start().await;
+    let ada = admin(&server).await;
+    let page = ada.page("/admin/system").await;
+    assert!(page.contains("Worth a look"));
+    assert!(page.contains("--public-url"));
+    assert!(!page.contains("--client-ip-header"));
+    assert!(!page.contains("The last backup failed"));
+
+    // A proxy in front, without the setting that names its header.
+    Browser::anonymous(&server)
+        .at_address("203.0.113.9")
+        .page("/login")
+        .await;
+    assert!(
+        ada.page("/admin/system")
+            .await
+            .contains("--client-ip-header")
+    );
+
+    // A backup into a place that can't hold one.
+    std::fs::write(server.data_dir().join("not-a-folder"), "").unwrap();
+    let settings = [
+        ("every_hours", "24"),
+        ("keep", "7"),
+        ("dir", "not-a-folder"),
+    ];
+    ada.post("/admin/backups", &settings).await;
+    ada.post("/admin/backups/run", &[]).await;
+    assert!(ada.page("/home").await.contains("The last backup failed"));
+    let bea = invite(&server, &ada, "Bea", "bea").await;
+    assert!(!bea.page("/home").await.contains("The last backup failed"));
 }

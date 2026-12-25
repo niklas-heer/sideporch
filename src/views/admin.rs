@@ -29,6 +29,7 @@ pub fn tabs(current: &str) -> Markup {
 pub struct SystemView<'a> {
     pub samples: &'a [Sample],
     pub snapshot: &'a Snapshot,
+    pub findings: &'a [crate::checkup::Finding],
     pub counts: &'a Counts,
     pub started_at: i64,
     pub running_automations: usize,
@@ -87,6 +88,23 @@ fn to_f64(value: u64) -> f64 {
     f64::from(u32::try_from(value / 1_024).unwrap_or(u32::MAX))
 }
 
+fn worth_a_look(findings: &[crate::checkup::Finding]) -> Markup {
+    html! {
+        section class="mb-8" aria-labelledby="worth-a-look" {
+            h2 id="worth-a-look" class="mb-3 text-lg font-bold" { "Worth a look" }
+            ul class="space-y-3" {
+                @for finding in findings {
+                    li class="card p-4" {
+                        p class="font-semibold" { (finding.title) }
+                        p class="mt-1 text-sm text-muted dark:text-haint" { (finding.detail) }
+                        a href=(finding.link.0) class="mt-2 inline-block text-sm font-semibold underline" { (finding.link.1) }
+                    }
+                }
+            }
+        }
+    }
+}
+
 pub fn system_page(shell: &Shell<'_>, view: &SystemView<'_>) -> Markup {
     let latest = view.samples.last();
     let snapshot = view.snapshot;
@@ -116,6 +134,9 @@ pub fn system_page(shell: &Shell<'_>, view: &SystemView<'_>) -> Markup {
         &html! {
             (tabs("/admin/system"))
             div data-refresh="10" id="system" {
+                @if !view.findings.is_empty() {
+                    (worth_a_look(view.findings))
+                }
                 @if let Some(latest) = latest {
                     div class="grid gap-4 sm:grid-cols-2" {
                         (card("Sideporch CPU", &percent(latest.process_cpu),
