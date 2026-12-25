@@ -500,6 +500,7 @@ impl Sideporch {
 fn start_background_work(state: &AppState) {
     state.speech.start_unloading();
     state.automations.serve(state.clone());
+    files::recognise_older_videos(state.clone());
     later::start(state.clone());
     backup::start(state.clone());
     updates::start(state.clone());

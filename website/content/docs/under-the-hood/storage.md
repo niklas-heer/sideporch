@@ -24,6 +24,10 @@ SQLite runs inside Sideporch, in write-ahead-log mode, so readers never wait for
 
 Uploads are written to `files/<first two letters of the hash>/<SHA-256>`, first to a temporary file and then renamed into place, so a crash never leaves half a file under a real name. The same file uploaded twice is stored once. Deleting the last message that uses a file deletes the file's record, and its contents on disk go when Sideporch next starts or a demo resets.
 
+What a file is comes from its bytes, never from its name or what the browser says. PNG, JPEG, GIF and WebP images and MP4, WebM and QuickTime videos open in the browser; everything else is a download. Files are streamed from disk, and a video player can ask for just the part it needs (HTTP range requests), so skipping ahead doesn't load the whole file.
+
+Videos from before Sideporch could play them are found once, in the background after the update, by reading only the headers of older files.
+
 ## Search
 
 Search uses SQLite's full-text index (FTS5). Words match as prefixes, results are ranked by relevance weighted toward recent messages, and a misspelled word is corrected from the words your team actually used.

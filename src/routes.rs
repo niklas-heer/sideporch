@@ -156,8 +156,8 @@ pub fn router(state: AppState) -> Router {
 async fn security_headers(request: Request, next: Next) -> Response {
     let mut response = next.run(request).await;
     let headers = response.headers_mut();
-    headers.insert(
-        header::CONTENT_SECURITY_POLICY,
+    // Files bring a stricter policy of their own.
+    headers.entry(header::CONTENT_SECURITY_POLICY).or_insert(
         HeaderValue::from_static(
             "default-src 'self'; img-src 'self' https: http: data:; style-src 'self' 'unsafe-inline'; \
              script-src 'self'; connect-src 'self' https://api.klipy.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",

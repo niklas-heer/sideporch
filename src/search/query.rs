@@ -13,6 +13,7 @@ pub struct Term {
 pub enum Has {
     File,
     Image,
+    Video,
     Link,
     Poll,
     Gif,
@@ -269,12 +270,13 @@ fn filter(query: &mut Query, key: &str, value: &str, today: jiff::civil::Date) -
         "has" => match lower.as_str() {
             "file" | "files" | "attachment" => query.has.push(Has::File),
             "image" | "images" | "picture" | "photo" => query.has.push(Has::Image),
+            "video" | "videos" | "clip" | "movie" => query.has.push(Has::Video),
             "link" | "links" | "url" => query.has.push(Has::Link),
             "poll" | "polls" => query.has.push(Has::Poll),
             "gif" | "gifs" => query.has.push(Has::Gif),
             "reaction" | "reactions" | "emoji" => query.has.push(Has::Reaction),
             _ => query.problems.push(format!(
-                "has:{value} isn't a filter; try has:file, has:image, has:link, has:poll, has:gif or has:reaction."
+                "has:{value} isn't a filter; try has:file, has:image, has:video, has:link, has:poll, has:gif or has:reaction."
             )),
         },
         "is" => match lower.as_str() {

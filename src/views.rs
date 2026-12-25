@@ -6,6 +6,7 @@ use maud::{DOCTYPE, Markup, PreEscaped, html};
 
 use crate::{
     auth::CurrentUser,
+    files,
     icons::{self, icon},
     markup::{self, Context},
     store::{
@@ -1696,7 +1697,9 @@ fn attachment_card(attachment: &Attachment, render: &Render<'_>) -> Markup {
 fn file_card(file: &FileRef) -> Markup {
     let href = format!("/files/{}", file.id);
     html! {
-        @if file.mime.starts_with("image/") {
+        @if files::is_video(&file.mime) {
+            (video_card(file, &href))
+        } @else if files::is_image(&file.mime) {
             a href=(href) target="_blank" class="block overflow-hidden rounded-lg border border-line dark:border-night-line" {
                 img src=(href) alt=(file.name) loading="lazy" class="max-h-72 max-w-full object-contain sm:max-w-sm";
             }
@@ -1712,6 +1715,51 @@ fn file_card(file: &FileRef) -> Markup {
             }
         }
     }
+}
+
+/// A video that plays in the conversation. Its box has the right size before
+/// anything has loaded, so the conversation doesn't jump.
+fn video_card(file: &FileRef, href: &str) -> Markup {
+    let (width, (across, down)) = video_box(file.video_size.unwrap_or((16, 9)));
+    html! {
+        figure data-video class="max-w-full overflow-hidden rounded-lg border border-line dark:border-night-line" style={ "width: " (width) "px" } {
+            div class="relative bg-black" style={ "aspect-ratio: " (across) " / " (down) } {
+                // The fragment makes iOS show the first frame before playing.
+                video src={ (href) "#t=0.001" } controls preload="metadata" playsinline aria-label=(file.name)
+                    class="block h-full w-full object-contain [&[hidden]]:hidden" {}
+                p data-video-problem hidden class="absolute inset-0 grid place-content-center p-3 text-center text-sm text-white [&[hidden]]:hidden" {
+                    "This browser can’t play this video. Download it to watch it."
+                }
+            }
+            figcaption class="flex items-center gap-2 border-t border-line py-1 pl-3 pr-1 text-sm dark:border-night-line" {
+                span class="min-w-0 truncate font-semibold" title=(file.name) { (file.name) }
+                span class="shrink-0 text-xs text-muted dark:text-haint" { (human_size(file.size)) }
+                a href=(href) download=(file.name) title="Download" aria-label={ "Download " (file.name) }
+                    class="ml-auto shrink-0 rounded p-1.5 text-muted hover:bg-screen dark:text-haint dark:hover:bg-night-2" {
+                    (icon(icons::DOWNLOAD_SIMPLE, "h-4 w-4"))
+                }
+            }
+        }
+    }
+}
+
+/// How wide a video is shown, in pixels, and its proportions. It fits a
+/// square of 384 pixels, small videos keep room for the controls, and
+/// extreme proportions get black bars.
+fn video_box((width, height): (u32, u32)) -> (u32, (u32, u32)) {
+    const SIDE: u32 = 384;
+    const ROOM_FOR_CONTROLS: u32 = 240;
+    let height = height.clamp(1, 100_000);
+    let across = width.clamp(
+        height.saturating_mul(2).div_euclid(5).max(1),
+        height.saturating_mul(4),
+    );
+    let fitting = SIDE
+        .saturating_mul(across)
+        .checked_div(height)
+        .unwrap_or(SIDE)
+        .min(SIDE);
+    (fitting.min(width.max(ROOM_FOR_CONTROLS)), (across, height))
 }
 
 fn human_size(bytes: i64) -> String {
@@ -2093,7 +2141,19 @@ fn timestamp_date(ms: i64) -> Markup {
 mod tests {
     use jiff::{civil::date, tz::TimeZone};
 
-    use super::Days;
+    use super::{Days, video_box};
+
+    #[test]
+    fn videos_fit_their_box() {
+        assert_eq!(video_box((1920, 1080)), (384, (1920, 1080)));
+        assert_eq!(video_box((1080, 1920)), (216, (1080, 1920)));
+        assert_eq!(video_box((64, 48)), (240, (64, 48)));
+        // A strip and a tower keep a usable shape.
+        assert_eq!(video_box((5000, 10)), (384, (40, 10)));
+        assert_eq!(video_box((10, 5000)), (153, (2000, 5000)));
+        assert_eq!(video_box((u32::MAX, u32::MAX)).0, 384);
+        assert_eq!(video_box((0, 0)).0, 240);
+    }
 
     fn days(zone: &str, now: &str) -> Days {
         let zone = TimeZone::get(zone).expect("a known time zone");

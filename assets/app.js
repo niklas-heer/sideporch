@@ -494,8 +494,28 @@
       localizeTimes(next);
       markOwnReactions(next);
       drawDiagrams(next);
+      const videos = [...current.querySelectorAll("[data-video]")];
       current.replaceWith(next);
+      // The same player moves over, so a reaction or edit doesn't stop it.
+      for (const video of videos) {
+        const source = video.querySelector("video").getAttribute("src");
+        next.querySelector(`[data-video] video[src="${source}"]`)?.closest("[data-video]").replaceWith(video);
+      }
     }
+  }
+
+  // Phones record formats that not every browser can play. A video without
+  // a picture says so instead of staying black.
+  function checkVideo(video) {
+    const problem = video.closest("[data-video]")?.querySelector("[data-video-problem]");
+    if (!problem || !(video.error || (video.readyState > 0 && video.videoWidth === 0))) return;
+    problem.hidden = false;
+    video.hidden = true;
+  }
+  for (const type of ["error", "loadedmetadata"]) {
+    document.addEventListener(type, (event) => {
+      if (event.target instanceof HTMLVideoElement) checkVideo(event.target);
+    }, true);
   }
 
   function removeMessage(event) {
@@ -2269,6 +2289,7 @@
   for (const link of document.querySelectorAll("a[data-nav-link]")) {
     if (link.pathname === location.pathname) link.setAttribute("aria-current", "page");
   }
+  document.querySelectorAll("[data-video] video").forEach(checkVideo);
   localizeTimes(document);
   markOwnReactions(document);
   drawDiagrams(document);

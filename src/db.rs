@@ -827,6 +827,14 @@ CREATE TABLE automation_settings (
 );
 ",
     ),
+    Migration::Sql(
+        r"
+-- The size a video is shown at. Videos stored before this are recognised
+-- in the background (see files.rs).
+ALTER TABLE files ADD COLUMN width INTEGER;
+ALTER TABLE files ADD COLUMN height INTEGER;
+",
+    ),
 ];
 
 /// Recreates the search index with prefix indexes, which make the prefix

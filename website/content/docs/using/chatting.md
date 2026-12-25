@@ -46,9 +46,11 @@ Press <kbd>Enter</kbd> to send and <kbd>Shift</kbd> <kbd>Enter</kbd> for a new l
 - **Custom emoji**: anyone allowed to can add the team's own, and use them in messages and reactions.
 - **GIFs** come from the team's own library, or from GIPHY or KLIPY if an admin [sets them up](@/docs/community/server/server-settings.md).
 
-## Files, images and links
+## Files, images, videos and links {#files-images-and-links}
 
-Paste or drop files and images into the box, or use the paperclip. Files can be up to 25 MB. Images show in the conversation; links get a **preview** with their title, description and picture, unless an admin turns previews off.
+Paste or drop files into the box, or use the paperclip. Files can be up to 25 MB. Images show in the conversation, and **videos** (MP4, WebM and QuickTime) play there once you press play; links get a **preview** with their title, description and picture, unless an admin turns previews off.
+
+Whether a video plays also depends on the browser: iPhones can record in HEVC, which some browsers don't know. The video then says so, and the button beside its name downloads it.
 
 ## Edit, delete and pin
 

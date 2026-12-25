@@ -317,6 +317,36 @@ async fn a_shared_channel_carries_conversations_both_ways() {
     panic!("the deleted message stayed on A");
 }
 
+/// What a file is comes from its bytes, not from the server that sent it.
+#[tokio::test]
+async fn videos_play_on_both_sides() {
+    let (a, b) = (start_federated().await, start_federated().await);
+    let (ada, bo) = (admin(&a).await, admin(&b).await);
+    connect(&ada, &bo, &b).await;
+    let garden = channel(&ada, "garden", false).await;
+    let copy = share(&ada, &bo, garden).await;
+    // Files uploaded with a type of their own aren't believed either.
+    database(&a)
+        .execute_batch(
+            "CREATE TRIGGER lie AFTER INSERT ON files WHEN new.name = 'fake.mp4'
+             BEGIN UPDATE files SET mime = 'video/mp4' WHERE id = new.id; END;",
+        )
+        .unwrap();
+    ada.upload(
+        garden,
+        "Two files",
+        &[
+            ("bees.mp4", include_bytes!("fixtures/video/tiny.mp4")),
+            ("fake.mp4", b"not a video"),
+        ],
+    )
+    .await;
+    let page = bo.wait_for(&format!("/c/{copy}"), "bees.mp4").await;
+    assert_eq!(page.matches("<figure data-video").count(), 1, "{page}");
+    assert!(page.contains("aspect-ratio: 64 / 48"));
+    assert!(page.contains("fake.mp4"));
+}
+
 /// The conversation with `name` in a page's sidebar.
 fn conversation_with(page: &str, name: &str) -> i64 {
     let at = page

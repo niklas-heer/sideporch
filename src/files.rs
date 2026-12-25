@@ -1,18 +1,25 @@
 //! File uploads, downloads and custom emoji.
 //!
 //! File contents live on disk ([`crate::blobs`]), their metadata in the
-//! database. Only PNG, JPEG, GIF and WebP images,
-//! recognised by their first bytes rather than the browser's claim, are
-//! shown inline; everything else downloads as an attachment.
+//! database. Only PNG, JPEG, GIF and WebP images, and MP4, `QuickTime` and
+//! `WebM` videos ([`video`]), recognised by their bytes rather than the
+//! browser's claim, are shown inline; everything else downloads as an
+//! attachment. Downloads are streamed from disk and answer range requests
+//! ([`range`]), which browsers need to play videos.
+
+mod range;
+mod video;
 
 use axum::{
     Form,
+    body::Body,
     extract::{FromRequest, Multipart, Path, Request, State},
-    http::{HeaderValue, StatusCode, header},
+    http::{HeaderMap, HeaderValue, Method, StatusCode, header},
     response::{IntoResponse, Redirect, Response},
 };
 use maud::Markup;
 use serde::Deserialize;
+use tokio::io::{AsyncReadExt as _, AsyncSeekExt as _};
 
 use crate::{
     AppState,
@@ -37,18 +44,7 @@ pub struct Upload {
 impl Upload {
     /// The image type from the file's first bytes, if it is a safe image.
     pub fn image_type(&self) -> Option<&'static str> {
-        let data = self.data.as_slice();
-        if data.starts_with(b"\x89PNG\r\n\x1a\n") {
-            Some("image/png")
-        } else if data.starts_with(b"\xff\xd8\xff") {
-            Some("image/jpeg")
-        } else if data.starts_with(b"GIF87a") || data.starts_with(b"GIF89a") {
-            Some("image/gif")
-        } else if data.starts_with(b"RIFF") && data.get(8..12) == Some(b"WEBP") {
-            Some("image/webp")
-        } else {
-            None
-        }
+        image_type(&self.data)
     }
 
     /// Width and height of a PNG, GIF, WebP or JPEG image.
@@ -56,8 +52,69 @@ impl Upload {
         image_size(&self.data)
     }
 
-    pub fn mime(&self) -> &'static str {
-        self.image_type().unwrap_or("application/octet-stream")
+    pub fn kind(&self) -> Kind {
+        kind_of(&self.data)
+    }
+}
+
+/// What a file is, going by its bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Kind {
+    pub mime: &'static str,
+    /// The size a video is shown at.
+    pub video_size: Option<(u32, u32)>,
+}
+
+/// Files that only download.
+const NOT_SHOWN: Kind = Kind {
+    mime: "application/octet-stream",
+    video_size: None,
+};
+
+impl From<video::Video> for Kind {
+    fn from(video: video::Video) -> Self {
+        Self {
+            mime: video.mime,
+            video_size: Some((video.width, video.height)),
+        }
+    }
+}
+
+/// What `data` is. Never trusts a name or a claimed type.
+pub fn kind_of(data: &[u8]) -> Kind {
+    if let Some(mime) = image_type(data) {
+        return Kind {
+            mime,
+            video_size: None,
+        };
+    }
+    video::identify(&mut std::io::Cursor::new(data)).map_or(NOT_SHOWN, Kind::from)
+}
+
+/// Whether files of this type are shown as pictures.
+pub fn is_image(mime: &str) -> bool {
+    matches!(
+        mime,
+        "image/png" | "image/jpeg" | "image/gif" | "image/webp"
+    )
+}
+
+/// Whether files of this type play in the conversation.
+pub fn is_video(mime: &str) -> bool {
+    matches!(mime, "video/mp4" | "video/quicktime" | "video/webm")
+}
+
+fn image_type(data: &[u8]) -> Option<&'static str> {
+    if data.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if data.starts_with(b"\xff\xd8\xff") {
+        Some("image/jpeg")
+    } else if data.starts_with(b"GIF87a") || data.starts_with(b"GIF89a") {
+        Some("image/gif")
+    } else if data.starts_with(b"RIFF") && data.get(8..12) == Some(b"WEBP") {
+        Some("image/webp")
+    } else {
+        None
     }
 }
 
@@ -292,7 +349,7 @@ pub async fn store_uploads(
                         &tx,
                         &store::NewFile {
                             name: &upload.name,
-                            mime: upload.mime(),
+                            kind: upload.kind(),
                             sha256,
                             size: upload.data.len(),
                         },
@@ -326,11 +383,14 @@ pub async fn write_blobs(
     .map_err(AppError::internal)?
 }
 
-/// Serves a file to someone who may see it.
+/// Serves a file, or the part of it the browser asks for, to someone who
+/// may see it.
 pub async fn download(
     user: CurrentUser,
     State(state): State<AppState>,
     Path(file_id): Path<i64>,
+    method: Method,
+    request: HeaderMap,
 ) -> AppResult<Response> {
     let user_id = user.id;
     let file = state
@@ -338,15 +398,61 @@ pub async fn download(
         .call(move |conn| store::readable_file(conn, file_id, user_id))
         .await?
         .ok_or(AppError::NotFound)?;
-    let inline = file.mime.starts_with("image/");
+    let inline = is_image(&file.mime) || is_video(&file.mime);
     let disposition = format!(
         "{}; filename*=UTF-8''{}",
         if inline { "inline" } else { "attachment" },
         percent_encode(&file.name)
     );
-    let data = state.blobs.read(&file.sha256).await?;
-    let mut response = (StatusCode::OK, data).into_response();
+    // Named by its contents, so the hash says exactly when a file is the same.
+    let etag = format!("\"{}\"", file.sha256);
+    let (mut contents, size) = state.blobs.open_file(&file.sha256).await?;
+    let known = request
+        .get(header::IF_NONE_MATCH)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|tags| tags.split(',').any(|tag| tag.trim() == etag));
+    // Ranges belong to GET; HEAD describes the whole file.
+    let wanted = if method == Method::GET {
+        range::wanted(&request, &etag, size)
+    } else {
+        range::Wanted::Whole
+    };
+    let mut response = if known {
+        StatusCode::NOT_MODIFIED.into_response()
+    } else {
+        match wanted {
+            range::Wanted::Whole => sized(StatusCode::OK, streamed(contents, size), size),
+            range::Wanted::Part { start, end } => {
+                contents
+                    .seek(std::io::SeekFrom::Start(start))
+                    .await
+                    .map_err(AppError::internal)?;
+                let length = end.saturating_sub(start).saturating_add(1);
+                let mut part = sized(
+                    StatusCode::PARTIAL_CONTENT,
+                    streamed(contents, length),
+                    length,
+                );
+                part.headers_mut().insert(
+                    header::CONTENT_RANGE,
+                    HeaderValue::from_str(&format!("bytes {start}-{end}/{size}"))
+                        .map_err(AppError::internal)?,
+                );
+                part
+            }
+            range::Wanted::Impossible => (
+                StatusCode::RANGE_NOT_SATISFIABLE,
+                [(header::CONTENT_RANGE, format!("bytes */{size}"))],
+            )
+                .into_response(),
+        }
+    };
     let headers = response.headers_mut();
+    headers.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+    headers.insert(
+        header::ETAG,
+        HeaderValue::from_str(&etag).map_err(AppError::internal)?,
+    );
     headers.insert(
         header::CONTENT_TYPE,
         HeaderValue::from_str(&file.mime)
@@ -363,9 +469,105 @@ pub async fn download(
     );
     headers.insert(
         header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static("sandbox; default-src 'none'"),
+        HeaderValue::from_static(if is_video(&file.mime) {
+            // Opened on its own, a video is a page that loads itself, which
+            // takes this server's origin. It still can't run scripts.
+            "sandbox allow-same-origin; default-src 'none'; media-src 'self'; style-src 'unsafe-inline'"
+        } else {
+            // Browsers centre an image opened on its own with a style.
+            "sandbox; default-src 'none'; style-src 'unsafe-inline'"
+        }),
     );
     Ok(response)
+}
+
+fn sized(status: StatusCode, body: Body, length: u64) -> Response {
+    (status, [(header::CONTENT_LENGTH, length.to_string())], body).into_response()
+}
+
+/// How much of a file is in memory at a time while it is sent.
+const CHUNK: usize = 64 * 1024;
+
+/// The next `length` bytes of `file`, read as the browser takes them.
+fn streamed(file: tokio::fs::File, length: u64) -> Body {
+    Body::from_stream(futures_util::stream::try_unfold(
+        file.take(length),
+        |mut file| async move {
+            let mut chunk = Vec::with_capacity(CHUNK);
+            let read = file.read_buf(&mut chunk).await?;
+            Ok::<_, std::io::Error>((read > 0).then_some((chunk, file)))
+        },
+    ))
+}
+
+/// Set once every file from before videos were recognised has been looked
+/// at; until then, the last file id that was.
+const VIDEO_SCAN: &str = "files.video_scan";
+const VIDEO_SCAN_DONE: &str = "done";
+
+/// Finds the videos among files stored before Sideporch recognised them,
+/// in the background and once per server. Only headers are read, and an
+/// interrupted scan continues where it stopped.
+pub fn recognise_older_videos(state: AppState) {
+    tokio::spawn(async move {
+        if let Err(error) = scan_for_videos(&state).await {
+            tracing::warn!(%error, "could not look for videos among older files");
+        }
+    });
+}
+
+async fn scan_for_videos(state: &AppState) -> AppResult<()> {
+    let mut found = 0_usize;
+    loop {
+        let batch = state
+            .db
+            .call(|conn| {
+                let progress = store::setting(conn, VIDEO_SCAN)?.unwrap_or_default();
+                if progress == VIDEO_SCAN_DONE {
+                    return Ok(None);
+                }
+                store::unrecognised_files(conn, progress.parse().unwrap_or(0), 100).map(Some)
+            })
+            .await?;
+        let Some(batch) = batch else {
+            break;
+        };
+        let last = batch.last().map(|file| file.id);
+        let blobs = state.blobs.clone();
+        let videos = tokio::task::spawn_blocking(move || {
+            batch
+                .into_iter()
+                .filter_map(|file| {
+                    let contents = std::fs::File::open(blobs.path(&file.sha256).ok()?).ok()?;
+                    let kind = video::identify(&mut std::io::BufReader::new(contents))
+                        .map_or(NOT_SHOWN, Kind::from);
+                    // Another server's word that something is a video isn't enough.
+                    (kind != NOT_SHOWN || is_video(&file.mime)).then_some((file.id, kind))
+                })
+                .collect::<Vec<_>>()
+        })
+        .await
+        .map_err(AppError::internal)?;
+        found = found.saturating_add(videos.len());
+        state
+            .db
+            .call(move |conn| {
+                let tx =
+                    conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+                for (id, kind) in &videos {
+                    store::set_file_kind(&tx, *id, *kind)?;
+                }
+                let progress = last.map_or_else(|| VIDEO_SCAN_DONE.to_owned(), |id| id.to_string());
+                store::set_setting(&tx, VIDEO_SCAN, &progress)?;
+                tx.commit()?;
+                Ok(())
+            })
+            .await?;
+    }
+    if found > 0 {
+        tracing::info!(found, "older videos now play in their conversations");
+    }
+    Ok(())
 }
 
 fn percent_encode(value: &str) -> String {
@@ -482,7 +684,7 @@ pub async fn add_emoji(
                 &tx,
                 &store::NewFile {
                     name: &image.name,
-                    mime: image.mime(),
+                    kind: image.kind(),
                     sha256: &sha256,
                     size: image.data.len(),
                 },
@@ -530,20 +732,19 @@ pub async fn delete_emoji(
 
 #[cfg(test)]
 mod tests {
-    use super::{Upload, clean_file_name, image_size, percent_encode};
+    use super::{Kind, clean_file_name, image_size, kind_of, percent_encode};
 
     #[test]
     fn recognises_images_by_content_only() {
-        let png = Upload {
-            name: "x.txt".into(),
-            data: b"\x89PNG\r\n\x1a\nrest".to_vec(),
+        let kind = |mime| Kind {
+            mime,
+            video_size: None,
         };
-        assert_eq!(png.mime(), "image/png");
-        let svg = Upload {
-            name: "x.png".into(),
-            data: b"<svg onload=alert(1)>".to_vec(),
-        };
-        assert_eq!(svg.mime(), "application/octet-stream");
+        assert_eq!(kind_of(b"\x89PNG\r\n\x1a\nrest"), kind("image/png"));
+        assert_eq!(
+            kind_of(b"<svg onload=alert(1)>"),
+            kind("application/octet-stream")
+        );
     }
 
     #[test]

@@ -459,6 +459,8 @@ pub struct FileRef {
     pub name: String,
     pub mime: String,
     pub size: i64,
+    /// The width and height a video is shown at.
+    pub video_size: Option<(u32, u32)>,
 }
 
 /// Everyone who reacted to a message with one emoji.
@@ -1395,7 +1397,7 @@ pub fn hydrate(conn: &Connection, messages: &mut [Message]) -> AppResult<()> {
     let ids = serde_json::to_string(&messages.iter().map(|m| m.id).collect::<Vec<_>>())
         .map_err(crate::error::AppError::internal)?;
     let mut statement = conn.prepare(
-        "SELECT mf.message_id, f.id, f.name, f.mime, f.size
+        "SELECT mf.message_id, f.id, f.name, f.mime, f.size, f.width, f.height
          FROM message_files mf JOIN files f ON f.id = mf.file_id
          WHERE mf.message_id IN (SELECT value FROM json_each(?1))
          ORDER BY mf.message_id, mf.position",
@@ -1408,6 +1410,7 @@ pub fn hydrate(conn: &Connection, messages: &mut [Message]) -> AppResult<()> {
                 name: row.get(2)?,
                 mime: row.get(3)?,
                 size: row.get(4)?,
+                video_size: row.get::<_, Option<u32>>(5)?.zip(row.get(6)?),
             },
         ))
     })?;
@@ -2571,7 +2574,7 @@ pub fn record_outgoing_result(
 /// A file's metadata, for a file already written with [`crate::blobs`].
 pub struct NewFile<'a> {
     pub name: &'a str,
-    pub mime: &'a str,
+    pub kind: crate::files::Kind,
     pub sha256: &'a str,
     pub size: usize,
 }
@@ -2583,18 +2586,62 @@ pub fn insert_file(
     now: i64,
 ) -> AppResult<i64> {
     conn.execute(
-        "INSERT INTO files (name, mime, size, data, sha256, uploaded_by, created_at)
-         VALUES (?1, ?2, ?3, X'', ?4, ?5, ?6)",
+        "INSERT INTO files (name, mime, size, data, sha256, uploaded_by, created_at, width, height)
+         VALUES (?1, ?2, ?3, X'', ?4, ?5, ?6, ?7, ?8)",
         params![
             file.name,
-            file.mime,
+            file.kind.mime,
             i64::try_from(file.size).unwrap_or(i64::MAX),
             file.sha256,
             uploaded_by,
-            now
+            now,
+            file.kind.video_size.map(|(width, _)| width),
+            file.kind.video_size.map(|(_, height)| height),
         ],
     )?;
     Ok(conn.last_insert_rowid())
+}
+
+/// A stored file whose contents haven't been recognised.
+pub struct UnrecognisedFile {
+    pub id: i64,
+    pub mime: String,
+    pub sha256: String,
+}
+
+/// Up to `limit` files after file `after` that aren't known to be an image
+/// or a video of a known size.
+pub fn unrecognised_files(
+    conn: &Connection,
+    after: i64,
+    limit: u32,
+) -> AppResult<Vec<UnrecognisedFile>> {
+    let mut statement = conn.prepare(
+        "SELECT id, mime, sha256 FROM files
+         WHERE id > ?1 AND mime NOT LIKE 'image/%' AND width IS NULL AND sha256 IS NOT NULL
+         ORDER BY id LIMIT ?2",
+    )?;
+    let rows = statement.query_map(params![after, limit], |row| {
+        Ok(UnrecognisedFile {
+            id: row.get(0)?,
+            mime: row.get(1)?,
+            sha256: row.get(2)?,
+        })
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+pub fn set_file_kind(conn: &Connection, file_id: i64, kind: crate::files::Kind) -> AppResult<()> {
+    conn.execute(
+        "UPDATE files SET mime = ?1, width = ?2, height = ?3 WHERE id = ?4",
+        params![
+            kind.mime,
+            kind.video_size.map(|(width, _)| width),
+            kind.video_size.map(|(_, height)| height),
+            file_id
+        ],
+    )?;
+    Ok(())
 }
 
 /// A stored file. Its bytes are on disk under `sha256`.

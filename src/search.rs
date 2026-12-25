@@ -218,6 +218,8 @@ fn filters(sql: &mut Sql, query: &Query, resolved: &Resolved, zone: &jiff::tz::T
             Has::File => "EXISTS (SELECT 1 FROM message_files mf WHERE mf.message_id = m.id)",
             Has::Image => "(m.gif IS NOT NULL OR EXISTS (SELECT 1 FROM message_files mf JOIN files fi ON fi.id = mf.file_id
                             WHERE mf.message_id = m.id AND fi.mime LIKE 'image/%'))",
+            Has::Video => "EXISTS (SELECT 1 FROM message_files mf JOIN files fi ON fi.id = mf.file_id
+                            WHERE mf.message_id = m.id AND fi.mime LIKE 'video/%')",
             Has::Link => "(m.body LIKE '%://%' OR m.preview IS NOT NULL)",
             Has::Poll => "m.poll IS NOT NULL",
             Has::Gif => "m.gif IS NOT NULL",

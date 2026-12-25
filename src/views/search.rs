@@ -17,6 +17,7 @@ const SHORTCUTS: &[(&str, &str)] = &[
     ("mentions:me", "Mentioning me"),
     ("has:file", "Files"),
     ("has:image", "Images"),
+    ("has:video", "Videos"),
     ("has:link", "Links"),
     ("has:poll", "Polls"),
     ("is:pinned", "Pinned"),
@@ -39,7 +40,7 @@ const TIPS: &[(&str, &str)] = &[
         "in a channel, or your conversation with someone",
     ),
     (
-        "has:file, has:image, has:link, has:poll, has:gif, has:reaction",
+        "has:file, has:image, has:video, has:link, has:poll, has:gif, has:reaction",
         "messages with these",
     ),
     (

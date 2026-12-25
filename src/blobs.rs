@@ -35,6 +35,16 @@ fn valid_hash(hash: &str) -> bool {
     hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
+fn unreadable(hash: &str, error: std::io::Error) -> AppError {
+    if error.kind() == std::io::ErrorKind::NotFound {
+        AppError::internal(format!(
+            "the file {hash} is missing from the data directory"
+        ))
+    } else {
+        AppError::internal(error)
+    }
+}
+
 impl Blobs {
     pub fn open(data_dir: &Path) -> AppResult<Self> {
         let root = data_dir.join("files");
@@ -42,7 +52,7 @@ impl Blobs {
         Ok(Self { root })
     }
 
-    fn path(&self, hash: &str) -> AppResult<PathBuf> {
+    pub fn path(&self, hash: &str) -> AppResult<PathBuf> {
         if !valid_hash(hash) {
             return Err(AppError::internal("invalid file hash"));
         }
@@ -71,15 +81,18 @@ impl Blobs {
 
     pub async fn read(&self, hash: &str) -> AppResult<Vec<u8>> {
         let path = self.path(hash)?;
-        tokio::fs::read(&path).await.map_err(|error| {
-            if error.kind() == std::io::ErrorKind::NotFound {
-                AppError::internal(format!(
-                    "the file {hash} is missing from the data directory"
-                ))
-            } else {
-                AppError::internal(error)
-            }
-        })
+        tokio::fs::read(&path)
+            .await
+            .map_err(|error| unreadable(hash, error))
+    }
+
+    /// Opens a file to read parts of it, and says how long it is.
+    pub async fn open_file(&self, hash: &str) -> AppResult<(tokio::fs::File, u64)> {
+        let file = tokio::fs::File::open(self.path(hash)?)
+            .await
+            .map_err(|error| unreadable(hash, error))?;
+        let size = file.metadata().await.map_err(AppError::internal)?.len();
+        Ok((file, size))
     }
 
     /// Bytes and file count on disk, for the system page.

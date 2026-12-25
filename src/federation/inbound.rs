@@ -513,16 +513,18 @@ async fn fetch_files(
             }
         };
         let blobs = state.blobs.clone();
-        let stored =
-            tokio::task::spawn_blocking(move || blobs.put(&data).map(|hash| (hash, data.len())))
-                .await
-                .map_err(AppError::internal)
-                .and_then(|stored| stored);
-        let Ok((sha256, size)) = stored else {
+        // What the file is comes from its bytes, not from the other server.
+        let stored = tokio::task::spawn_blocking(move || {
+            let kind = crate::files::kind_of(&data);
+            blobs.put(&data).map(|hash| (hash, data.len(), kind))
+        })
+        .await
+        .map_err(AppError::internal)
+        .and_then(|stored| stored);
+        let Ok((sha256, size, kind)) = stored else {
             continue;
         };
         let name = crate::files::clean_file_name(&file.name);
-        let mime: String = file.mime.chars().take(100).collect();
         let now = now_ms();
         if let Ok(id) = state
             .db
@@ -531,7 +533,7 @@ async fn fetch_files(
                     conn,
                     &store::NewFile {
                         name: &name,
-                        mime: &mime,
+                        kind,
                         sha256: &sha256,
                         size,
                     },
