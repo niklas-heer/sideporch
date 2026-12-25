@@ -11,7 +11,7 @@ version and restarting it; the database updates itself on start.\n
 """
 body = """
 {%- macro area(commit) -%}
-  {%- if commit.scope and commit.scope not in ["deps"] -%}
+  {%- if commit.scope and commit.scope not in ["deps", "release"] -%}
     {%- set scope = commit.scope -%}
     **
     {%- if scope == "db" %}Database
