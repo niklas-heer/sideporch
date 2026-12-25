@@ -3409,19 +3409,22 @@ pub fn record_activity(
     message_id: i64,
     recipients: &Recipients,
 ) -> AppResult<()> {
+    // One write, however many people `@channel` reaches.
+    let tx = conn.unchecked_transaction()?;
     for (users, reason) in [
         (&recipients.thread, "reply"),
         (&recipients.quoted, "quote"),
         (&recipients.mentioned, "mention"),
     ] {
         for user in users {
-            conn.execute(
+            tx.execute(
                 "INSERT INTO activity (user_id, message_id, reason) VALUES (?1, ?2, ?3)
                  ON CONFLICT (user_id, message_id) DO UPDATE SET reason = excluded.reason",
                 params![user, message_id, reason],
             )?;
         }
     }
+    tx.commit()?;
     Ok(())
 }
 
