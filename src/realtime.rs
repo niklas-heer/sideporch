@@ -75,6 +75,15 @@ pub enum Event {
         message_id: i64,
         html: String,
     },
+    /// Message `id` plays `sound` in one of the person's tabs. `pushed`
+    /// says they have no tab in view, so their devices with push
+    /// notifications already make the system's sound.
+    Sound {
+        channel_id: i64,
+        id: i64,
+        sound: String,
+        pushed: bool,
+    },
 }
 
 impl Event {
@@ -84,7 +93,8 @@ impl Event {
             | Self::MessageChanged { channel_id, .. }
             | Self::MessageDeleted { channel_id, .. }
             | Self::Typing { channel_id, .. }
-            | Self::Reactions { channel_id, .. } => *channel_id,
+            | Self::Reactions { channel_id, .. }
+            | Self::Sound { channel_id, .. } => *channel_id,
         }
     }
 }
@@ -123,6 +133,9 @@ pub struct Hub {
     /// Open, visible browser tabs per user. Push notifications skip people
     /// who are looking at Sideporch right now.
     visible: Arc<Mutex<HashMap<i64, usize>>>,
+    /// What each connection of a person reads: the channel of a tab they
+    /// are in right now, or nothing for a tab in the background.
+    reading: Arc<Mutex<HashMap<i64, Vec<Option<i64>>>>>,
 }
 
 impl Default for Hub {
@@ -130,6 +143,7 @@ impl Default for Hub {
         Self {
             sender: broadcast::channel(512).0,
             visible: Arc::default(),
+            reading: Arc::default(),
         }
     }
 }
@@ -146,6 +160,55 @@ impl Hub {
         self.visible
             .lock()
             .is_ok_and(|visible| visible.get(&user_id).is_some_and(|count| *count > 0))
+    }
+
+    /// The people in `users` who have Sideporch open somewhere, without
+    /// those reading `channel_id` right now.
+    pub fn listeners(&self, users: &[i64], channel_id: i64) -> Vec<i64> {
+        self.reading.lock().map_or_else(
+            |_| Vec::new(),
+            |reading| {
+                users
+                    .iter()
+                    .copied()
+                    .filter(|user| {
+                        reading
+                            .get(user)
+                            .is_some_and(|tabs| !tabs.contains(&Some(channel_id)))
+                    })
+                    .collect()
+            },
+        )
+    }
+
+    fn connected(&self, user_id: i64) {
+        if let Ok(mut reading) = self.reading.lock() {
+            reading.entry(user_id).or_default().push(None);
+        }
+    }
+
+    fn disconnected(&self, user_id: i64, read: Option<i64>) {
+        if let Ok(mut reading) = self.reading.lock()
+            && let Some(tabs) = reading.get_mut(&user_id)
+        {
+            if let Some(tab) = tabs.iter().position(|tab| *tab == read) {
+                tabs.swap_remove(tab);
+            }
+            if tabs.is_empty() {
+                reading.remove(&user_id);
+            }
+        }
+    }
+
+    fn set_reading(&self, user_id: i64, was: Option<i64>, now: Option<i64>) {
+        if was != now
+            && let Ok(mut reading) = self.reading.lock()
+            && let Some(tab) = reading
+                .get_mut(&user_id)
+                .and_then(|tabs| tabs.iter_mut().find(|tab| **tab == was))
+        {
+            *tab = now;
+        }
     }
 
     fn set_visible(&self, user_id: i64, was: bool, now: bool) {
@@ -226,6 +289,10 @@ enum ClientMessage {
     Visibility {
         visible: bool,
     },
+    /// Whether the person is in this tab, rather than another tab or app.
+    Focus {
+        focused: bool,
+    },
     Typing {
         channel_id: i64,
         parent_id: Option<i64>,
@@ -247,11 +314,18 @@ enum ClientMessage {
 #[derive(Default)]
 struct Viewer {
     channel: Option<i64>,
+    /// Whether the person is in this tab.
+    focused: bool,
     /// Channels this connection was told have something new.
     notified: std::collections::HashSet<i64>,
 }
 
 impl Viewer {
+    /// The channel the person is reading right now.
+    const fn reading(&self) -> Option<i64> {
+        if self.focused { self.channel } else { None }
+    }
+
     /// The text to send for `envelope`, if any.
     fn pick<'a>(&mut self, user_id: i64, envelope: &'a Envelope) -> Option<&'a str> {
         if envelope
@@ -297,6 +371,7 @@ async fn serve(socket: WebSocket, state: AppState, user_id: i64) {
     let mut visible = false;
     let mut viewer = Viewer::default();
     let mut last_typing: Option<tokio::time::Instant> = None;
+    state.hub.connected(user_id);
     loop {
         tokio::select! {
             event = events.recv() => match event {
@@ -325,7 +400,14 @@ async fn serve(socket: WebSocket, state: AppState, user_id: i64) {
                         if let Some(channel_id) = channel_id {
                             viewer.notified.remove(&channel_id);
                         }
+                        let was = viewer.reading();
                         viewer.channel = channel_id;
+                        state.hub.set_reading(user_id, was, viewer.reading());
+                    }
+                    Ok(ClientMessage::Focus { focused }) => {
+                        let was = viewer.reading();
+                        viewer.focused = focused;
+                        state.hub.set_reading(user_id, was, viewer.reading());
                     }
                     Ok(ClientMessage::Visibility { visible: now }) => {
                         state.hub.set_visible(user_id, visible, now);
@@ -359,6 +441,7 @@ async fn serve(socket: WebSocket, state: AppState, user_id: i64) {
         }
     }
     state.hub.set_visible(user_id, visible, false);
+    state.hub.disconnected(user_id, viewer.reading());
 }
 
 /// Tells the channel's readers that `user_id` is writing, or stopped.

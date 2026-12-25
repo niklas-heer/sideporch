@@ -6,7 +6,7 @@ use crate::{
     AppState,
     automations::{Event, MessageEvent, ReactionEvent},
     error::{AppError, AppResult},
-    markup, now_ms, push, realtime,
+    markup, now_ms, push, realtime, sounds,
     store::{self, Message, NewMessage},
     views,
     webhook::Attachment,
@@ -334,7 +334,8 @@ fn check_draft(conn: &rusqlite::Connection, draft: &Draft) -> AppResult<Option<i
     Ok(parent_id)
 }
 
-/// Shows a new message live and sends its push notifications.
+/// Shows a new message live, plays its sounds and sends its push
+/// notifications.
 fn deliver(state: &AppState, posted: &Posted) {
     let html = views::message_item(
         &posted.message,
@@ -362,6 +363,7 @@ fn deliver(state: &AppState, posted: &Posted) {
                 .collect(),
         },
     );
+    sounds::announce(state, &posted.message, &posted.recipients);
     push::notify(state, &posted.message, posted.recipients.notify.clone());
 }
 

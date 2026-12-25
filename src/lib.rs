@@ -42,6 +42,7 @@ mod routes;
 mod search;
 mod secrets;
 mod security;
+mod sounds;
 mod speech;
 mod statistics;
 mod store;

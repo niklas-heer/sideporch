@@ -649,7 +649,7 @@ fn account_menu(shell: &Shell<'_>) -> Markup {
                 (menu_link(&format!("/people/{}", user.id), icons::USER_CIRCLE, "Your profile"))
                 (menu_link("/settings/profile", icons::PENCIL_SIMPLE, "Edit profile"))
                 (menu_link("/settings/appearance", icons::PALETTE, "Appearance"))
-                (menu_link("/settings/notifications", icons::MOON, "Pauses and quiet hours"))
+                (menu_link("/settings/notifications", icons::MOON, "Pauses, quiet hours and sounds"))
                 (menu_link("/settings/security", icons::KEY, "Sign-in and security"))
                 (menu_link("/emoji", icons::SMILEY, "Custom emoji"))
                 (menu_link("/gifs/library", icons::GIF, "GIF library"))
@@ -690,7 +690,7 @@ const APP_BODY: &str = "bg-white text-ink antialiased dark:bg-night dark:text-ha
 fn app_page(title: &str, shell: &Shell<'_>, data: &PageData, main: &Markup) -> Markup {
     let page = html! {
         div id="app" data-me=(shell.user.id) data-admin[shell.user.is_admin] data-moderator[shell.user.may(crate::community::Permission::Moderate)]
-            data-voice=(if shell.user.speech.voice { "server" } else { "device" }) data-channel=[data.channel] data-thread=[data.thread] class="flex h-dvh overflow-hidden" {
+            data-voice=(if shell.user.speech.voice { "server" } else { "device" }) data-sounds[shell.sidebar.sounds] data-channel=[data.channel] data-thread=[data.thread] class="flex h-dvh overflow-hidden" {
             (sidebar(shell, false))
             (main)
         }
@@ -701,7 +701,7 @@ fn app_page(title: &str, shell: &Shell<'_>, data: &PageData, main: &Markup) -> M
 /// The channel list on its own: the mobile home screen.
 pub fn home_page(shell: &Shell<'_>) -> Markup {
     let page = html! {
-        div id="app" data-me=(shell.user.id) class="flex h-dvh overflow-hidden" {
+        div id="app" data-me=(shell.user.id) data-sounds[shell.sidebar.sounds] class="flex h-dvh overflow-hidden" {
             (sidebar(shell, true))
             main class="hidden flex-1 items-center justify-center p-10 text-muted md:flex dark:text-haint" {
                 p { "Pick a channel to start talking." }

@@ -1,6 +1,6 @@
 +++
 title = "Phones and notifications"
-description = "Install Sideporch like an app on iPhone and Android, and turn on push notifications."
+description = "Install Sideporch like an app on iPhone and Android, turn on push notifications, and pick a sound."
 weight = 6
 +++
 
@@ -24,11 +24,24 @@ Direct messages, mentions and replies in your threads, but not the conversation 
 
 ## Pauses and quiet hours
 
-Account menu → **Pauses and quiet hours** (under your name, in the sidebar) holds two controls. Both only stop push notifications on your devices. Mentions still appear in **Activity**, unread markers still update, and nothing is held back to send later.
+Account menu → **Pauses, quiet hours and sounds** (under your name, in the sidebar) holds both controls. They only stop push notifications on your devices and [sounds](#sounds). Mentions still appear in **Activity**, unread markers still update, and nothing is held back to send later.
 
 - **Pause** stops notifications for an hour, for eight hours, or until 08:00 tomorrow, in your time zone. While it runs, the account menu says **Paused until 14:30** (or a later day and time). **Resume** ends it early.
 - **Quiet hours** repeat every week: pick a start and end time and the days. They run on your own clock, in the time zone your browser reports. A window that crosses midnight counts for the day it starts on, so Friday 22:00 to 07:00 covers Friday night and the early hours of Saturday, but not Saturday night.
 
 Each device still needs notifications turned on, and pauses and quiet hours apply to all of them.
+
+## Sounds
+
+Sideporch can play a sound for new messages while it's open in a browser, also in a tab in the background. Sounds are off until you turn them on: account menu → **Pauses, quiet hours and sounds**. There you also pick:
+
+- **Which messages**: direct messages and mentions, or every message that notifies you, which adds replies in your threads.
+- **Which sound**: Chime, Knock or Drop. **Play** lets you hear each one.
+
+The choice belongs to your account, so it applies in every browser you use. What keeps notifications quiet keeps sounds quiet too: muted channels, a pause and quiet hours. You don't hear your own messages, or the conversation you're reading. However many tabs are open, one of them plays the sound, and several messages in a row play it once.
+
+Browsers only let a page make sounds after you clicked or typed something in it, so a tab you just opened may stay silent until then. When Sideporch isn't open, or its tab is in the background on a device with push notifications, you get the device's own notification sound instead.
+
+## How notifications travel
 
 Sideporch sends notifications itself, through the browsers' push services, so no app store account is involved and your messages never pass through a third-party notification service in readable form: push messages are encrypted for your device. Your server only needs to reach the internet.

@@ -636,6 +636,10 @@
       removeMessage(event);
       return;
     }
+    if (event.type === "sound") {
+      soundFor(event).catch((error) => console.warn("sideporch: no sound", error));
+      return;
+    }
     if (event.type !== "message") return;
     const here = app && app.dataset.channel === String(event.channel_id);
     // A notice with no markup for the open channel: fetch what it missed instead.
@@ -667,6 +671,131 @@
       // A reply shown in the open thread counts as read in that thread too.
       const thread = event.parent_id !== null && app.dataset.thread === String(event.parent_id) ? event.parent_id : undefined;
       socket.send(JSON.stringify({ type: "read", channel_id: event.channel_id, message_id: event.id, thread_id: thread }));
+    }
+  }
+
+  // Notification sounds. The server says when a message deserves one (see
+  // sounds.rs); here one tab plays it. Each sound is a few tones: when it
+  // starts, the pitch it glides from and to, its length and its loudness.
+  const SOUNDS = {
+    chime: [
+      { at: 0, from: 784, to: 784, length: 0.5, gain: 0.2 },
+      { at: 0.13, from: 1175, to: 1175, length: 0.8, gain: 0.2 },
+      { at: 0.13, from: 2350, to: 2350, length: 0.4, gain: 0.04 },
+    ],
+    knock: [
+      { at: 0, from: 420, to: 190, length: 0.12, gain: 0.5 },
+      { at: 0.15, from: 380, to: 170, length: 0.14, gain: 0.4 },
+    ],
+    drop: [
+      { at: 0, from: 440, to: 1050, length: 0.16, gain: 0.3 },
+      { at: 0.12, from: 620, to: 1400, length: 0.16, gain: 0.12 },
+    ],
+  };
+  let speaker = null;
+  let speakerRest = 0;
+  // Whether audio runs now. Browsers refuse until the page got a click or
+  // key press; then a sound is skipped, never saved up.
+  async function speakerReady() {
+    if (!window.AudioContext || navigator.userActivation?.hasBeenActive === false) return false;
+    speaker ??= new AudioContext();
+    clearTimeout(speakerRest);
+    if (speaker.state !== "running") {
+      await Promise.race([speaker.resume().catch(() => {}), new Promise((resolve) => setTimeout(resolve, 500))]);
+    }
+    return speaker.state === "running";
+  }
+  // An idle context keeps the audio device awake.
+  function restSpeaker(seconds) {
+    clearTimeout(speakerRest);
+    speakerRest = setTimeout(() => speaker?.suspend().catch(() => {}), seconds * 1000);
+  }
+  function playSound(name) {
+    const start = speaker.currentTime + 0.02;
+    for (const { at, from, to, length, gain } of SOUNDS[name] ?? SOUNDS.chime) {
+      const tone = new OscillatorNode(speaker, { frequency: from });
+      const volume = new GainNode(speaker, { gain: 0 });
+      const begin = start + at;
+      tone.frequency.setValueAtTime(from, begin);
+      tone.frequency.exponentialRampToValueAtTime(to, begin + Math.min(0.09, length));
+      volume.gain.setValueAtTime(0.0001, begin);
+      volume.gain.exponentialRampToValueAtTime(gain, begin + 0.006);
+      volume.gain.exponentialRampToValueAtTime(0.0001, begin + length);
+      tone.connect(volume).connect(speaker.destination);
+      tone.start(begin);
+      tone.stop(begin + length);
+    }
+    restSpeaker(2);
+  }
+
+  // Safari only lets a page make sounds later if audio first started
+  // during a click or key press.
+  function unlockSpeaker() {
+    const events = ["click", "keydown"];
+    const unlock = () => {
+      speakerReady()
+        .then((ready) => {
+          if (!ready) return;
+          restSpeaker(1);
+          for (const type of events) document.removeEventListener(type, unlock, true);
+        })
+        .catch(() => {});
+    };
+    for (const type of events) document.addEventListener(type, unlock, true);
+  }
+
+  // Messages arriving in quick succession sound once: the next sound waits
+  // for a pause of 5 seconds, or 30 seconds since the last one.
+  // Shared by every tab, as is the newest message that was considered.
+  function claimSound(id) {
+    const now = Date.now();
+    let last = {};
+    try {
+      last = JSON.parse(localStorage.getItem("sideporch:sound")) ?? {};
+    } catch {
+      // Nothing usable stored: play.
+    }
+    const since = (time) => (time <= now ? now - time : Infinity);
+    // Another tab had this message, or this tab slept and is catching up.
+    if (id <= last.id && since(last.heard) < 600000) return false;
+    const play = !(since(last.heard) < 5000 && since(last.played) < 30000);
+    try {
+      localStorage.setItem("sideporch:sound", JSON.stringify({ id, heard: now, played: play ? now : last.played }));
+    } catch {
+      // Without storage, tabs can't agree; sounding twice beats never.
+    }
+    return play;
+  }
+
+  async function soundFor(event) {
+    // The system already makes a sound for the push notification.
+    if (event.pushed) {
+      const worker = await navigator.serviceWorker?.getRegistration();
+      if (await worker?.pushManager?.getSubscription()) return;
+    }
+    if (!(await speakerReady())) return;
+    restSpeaker(2);
+    if (!navigator.locks) {
+      // Plain http: tabs take turns by chance.
+      await new Promise((resolve) => setTimeout(resolve, Math.random() * 200));
+      if (claimSound(event.id)) playSound(event.sound);
+      return;
+    }
+    // The tab that gets the lock holds it until the others have seen this
+    // message too.
+    await navigator.locks.request("sideporch:sound", { ifAvailable: true }, async (lock) => {
+      if (!lock || !claimSound(event.id)) return;
+      playSound(event.sound);
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    });
+  }
+
+  function setupSoundPreviews() {
+    for (const button of document.querySelectorAll("[data-sound-preview]")) {
+      button.hidden = false;
+      button.addEventListener("click", async () => {
+        if (await speakerReady()) playSound(button.dataset.soundPreview);
+      });
     }
   }
 
@@ -719,8 +848,14 @@
         if (visible) sendRead(socket);
       }
     };
+    const sendFocus = () => {
+      if (socket.readyState === WebSocket.OPEN) {
+        socket.send(JSON.stringify({ type: "focus", focused: document.hasFocus() }));
+      }
+    };
     socket.addEventListener("open", () => {
       sendVisibility();
+      sendFocus();
       // Only the channel on screen needs messages in full.
       socket.send(JSON.stringify({ type: "view", channel_id: app?.dataset.channel ? Number(app.dataset.channel) : null }));
       // Reminders and scheduled messages read times in this zone.
@@ -730,6 +865,8 @@
       else catchUp();
     });
     document.addEventListener("visibilitychange", sendVisibility);
+    window.addEventListener("focus", sendFocus);
+    window.addEventListener("blur", sendFocus);
     socket.addEventListener("message", (message) => {
       try {
         handleEvent(JSON.parse(message.data), socket);
@@ -739,6 +876,8 @@
     });
     socket.addEventListener("close", () => {
       document.removeEventListener("visibilitychange", sendVisibility);
+      window.removeEventListener("focus", sendFocus);
+      window.removeEventListener("blur", sendFocus);
       missedSince = true;
       showReconnecting(true);
       setTimeout(connect, backoff(liveAttempts, 30000));
@@ -2297,6 +2436,8 @@
   setupPasskeys();
   setupQuickSearch();
   setupReactions();
+  setupSoundPreviews();
+  if (app?.dataset.sounds !== undefined) unlockSpeaker();
   setupPush().catch((error) => console.warn("sideporch: notifications unavailable", error));
   setupInstallHint();
   updateAppBadge();

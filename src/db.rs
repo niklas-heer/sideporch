@@ -835,6 +835,16 @@ ALTER TABLE files ADD COLUMN width INTEGER;
 ALTER TABLE files ADD COLUMN height INTEGER;
 ",
     ),
+    Migration::Sql(
+        r"
+-- Sounds in open tabs (see sounds.rs). Off until someone turns them on.
+ALTER TABLE users ADD COLUMN sounds_enabled INTEGER NOT NULL DEFAULT 0;
+-- Whether every message that notifies plays one, or only direct messages
+-- and mentions.
+ALTER TABLE users ADD COLUMN sounds_every INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN sound TEXT NOT NULL DEFAULT 'chime';
+",
+    ),
 ];
 
 /// Recreates the search index with prefix indexes, which make the prefix

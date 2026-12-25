@@ -1,6 +1,7 @@
 //! Personal notification schedules: a pause, and quiet hours that repeat
 //! every week. They decide only whether a person gets Web Push, in
-//! `push::deliver`. Unread markers, Activity and live updates ignore them.
+//! `push::deliver`, and sounds in open tabs, in `sounds::announce`. Unread
+//! markers, Activity and live updates ignore them.
 //!
 //! Quiet hours run on the person's own clock, in the time zone their
 //! browser reports (see `later.rs`). A window that crosses midnight belongs
@@ -62,7 +63,7 @@ pub struct Schedule {
 }
 
 impl Schedule {
-    /// Whether Web Push must stay quiet for this person at `now_ms`, read
+    /// Whether Web Push and sounds must stay quiet for this person at `now_ms`, read
     /// on `zone`, their own time zone.
     pub fn silences(&self, now_ms: i64, zone: &TimeZone) -> bool {
         if self.paused_until.is_some_and(|until| now_ms < until) {

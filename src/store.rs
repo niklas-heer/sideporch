@@ -148,6 +148,8 @@ pub struct Sidebar {
     pub demo: Option<String>,
     /// "Paused until 14:30" while the person has paused notifications.
     pub paused: Option<String>,
+    /// Whether the person turned notification sounds on.
+    pub sounds: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -1196,6 +1198,7 @@ pub fn sidebar(conn: &Connection, user_id: i64) -> AppResult<Sidebar> {
         level_up: None,
         demo: None,
         paused: None,
+        sounds: false,
     })
 }
 
@@ -3107,6 +3110,8 @@ pub struct Recipients {
     /// People who wrote in the thread or follow it, without having
     /// unfollowed it, for their Activity page.
     pub thread: Vec<i64>,
+    /// Whether this is a direct conversation.
+    pub direct: bool,
 }
 
 /// Works out who hears about `message`. Only people who can read the
@@ -3203,6 +3208,7 @@ pub fn recipients(
         notify,
         mentioned,
         thread,
+        direct,
     })
 }
 

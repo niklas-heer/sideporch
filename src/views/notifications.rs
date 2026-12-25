@@ -1,4 +1,4 @@
-//! Pausing notifications, and quiet hours, from the person's own settings.
+//! Pausing notifications, quiet hours and sounds, from the person's own settings.
 
 use maud::{Markup, html};
 
@@ -6,6 +6,7 @@ use super::{Shell, form_error, panel_page};
 use crate::{
     icons,
     notifications::{QuietHours, WEEKDAYS, day_is_on, format_clock},
+    sounds::{SOUNDS, Settings},
 };
 
 pub struct Status<'a> {
@@ -14,6 +15,7 @@ pub struct Status<'a> {
     pub paused: Option<&'a str>,
     /// The time zone quiet hours are read in.
     pub zone: &'a str,
+    pub sounds: &'a Settings,
 }
 
 pub fn page(shell: &Shell<'_>, status: &Status<'_>, error: Option<&str>, saved: bool) -> Markup {
@@ -29,7 +31,7 @@ pub fn page(shell: &Shell<'_>, status: &Status<'_>, error: Option<&str>, saved: 
                 }
             }
             p class="mb-6 max-w-xl text-muted dark:text-haint" {
-                "Pauses and quiet hours only stop push notifications on your devices. "
+                "Pauses and quiet hours stop push notifications on your devices, and sounds. "
                 "Mentions still appear in Activity, and unread markers still update."
             }
             section aria-labelledby="pause-heading" class="mb-8 max-w-xl" {
@@ -59,7 +61,7 @@ pub fn page(shell: &Shell<'_>, status: &Status<'_>, error: Option<&str>, saved: 
                     }
                 }
             }
-            section aria-labelledby="quiet-heading" class="max-w-xl" {
+            section aria-labelledby="quiet-heading" class="mb-8 max-w-xl" {
                 h2 id="quiet-heading" class="text-base font-bold" { "Quiet hours" }
                 p class="mt-1 text-sm text-muted dark:text-haint" {
                     "They repeat every week, on your own clock in " (status.zone) ". "
@@ -94,6 +96,72 @@ pub fn page(shell: &Shell<'_>, status: &Status<'_>, error: Option<&str>, saved: 
                     button type="submit" class="btn" { "Save quiet hours" }
                 }
             }
+            (sounds(status.sounds))
         },
     )
+}
+
+fn sounds(settings: &Settings) -> Markup {
+    let messages = [
+        (
+            "direct",
+            false,
+            "Direct messages and mentions",
+            "What's addressed to you.",
+        ),
+        (
+            "every",
+            true,
+            "Every message that notifies you",
+            "Also replies in threads you follow.",
+        ),
+    ];
+    html! {
+        section id="sounds" aria-labelledby="sounds-heading" class="max-w-xl" {
+            h2 id="sounds-heading" class="text-base font-bold" { "Sounds" }
+            p class="mt-1 text-sm text-muted dark:text-haint" {
+                "They play while Sideporch is open in a browser, also in a background tab, but not for the conversation you're reading. "
+                "When it's closed, your device plays its own sound for push notifications."
+            }
+            form method="post" action="/settings/notifications/sounds" class="mt-4 space-y-5" {
+                label class="flex items-start gap-2" {
+                    input type="checkbox" name="enabled" value="on" checked[settings.enabled] class="mt-1 h-4 w-4 accent-floor";
+                    span class="font-semibold" { "Play sounds" }
+                }
+                fieldset {
+                    legend class="field-label mb-2" { "For" }
+                    div class="space-y-2" {
+                        @for (value, every, label, hint) in messages {
+                            label class="flex items-start gap-2" {
+                                input type="radio" name="messages" value=(value) checked[settings.every == every] class="mt-1 h-4 w-4 accent-floor";
+                                span {
+                                    (label)
+                                    span class="block text-sm text-muted dark:text-haint" { (hint) }
+                                }
+                            }
+                        }
+                    }
+                }
+                fieldset {
+                    legend class="field-label mb-2" { "Sound" }
+                    div class="space-y-1" {
+                        @for (name, label) in SOUNDS {
+                            div class="flex items-center gap-2" {
+                                label class="flex w-28 items-center gap-2" {
+                                    input type="radio" name="sound" value=(name) checked[settings.sound == name] class="h-4 w-4 accent-floor";
+                                    (label)
+                                }
+                                button type="button" hidden data-sound-preview=(name) aria-label={ "Play " (label) }
+                                    class="flex items-center gap-1.5 rounded-lg px-2 py-1 text-sm font-semibold text-muted hover:bg-screen hover:text-ink dark:text-haint dark:hover:bg-night-2 [&[hidden]]:hidden" {
+                                    (icons::icon(icons::PLAY, "h-4 w-4"))
+                                    "Play"
+                                }
+                            }
+                        }
+                    }
+                }
+                button type="submit" class="btn" { "Save sounds" }
+            }
+        }
+    }
 }

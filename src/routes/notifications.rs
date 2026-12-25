@@ -1,4 +1,4 @@
-//! Pauses and quiet hours, from the person's own notification settings.
+//! Pauses, quiet hours and sounds, from the person's own notification settings.
 
 use axum::{
     Form, Router,
@@ -15,7 +15,7 @@ use crate::{
     AppState,
     auth::CurrentUser,
     error::AppResult,
-    later, notifications, now_ms, store,
+    later, notifications, now_ms, sounds, store,
     views::{self, Shell},
 };
 
@@ -24,6 +24,7 @@ pub fn router() -> Router<AppState> {
         .route("/settings/notifications", get(page))
         .route("/settings/notifications/pause", post(pause))
         .route("/settings/notifications/quiet-hours", post(quiet_hours))
+        .route("/settings/notifications/sounds", post(save_sounds))
 }
 
 #[derive(Deserialize)]
@@ -38,13 +39,14 @@ async fn render(
     saved: bool,
 ) -> AppResult<Markup> {
     let user_id = user.id;
-    let (schedule, zone, paused) = state
+    let (schedule, zone, paused, sounds) = state
         .db
         .call(move |conn| {
             let schedule = store::notification_schedule(conn, user_id)?;
             let zone = store::user_timezone(conn, user_id)?;
             let paused = notifications::paused_label(conn, user_id, now_ms())?;
-            Ok((schedule, zone, paused))
+            let sounds = sounds::settings(conn, user_id)?;
+            Ok((schedule, zone, paused, sounds))
         })
         .await?;
     let sidebar = shell_data(state, user.id).await?;
@@ -59,6 +61,7 @@ async fn render(
             quiet: schedule.quiet,
             paused: paused.as_deref(),
             zone: &zone,
+            sounds: &sounds,
         },
         error,
         saved,
@@ -129,6 +132,37 @@ async fn quiet_hours(
     state
         .db
         .call(move |conn| store::set_quiet_hours(conn, user_id, quiet))
+        .await?;
+    Ok(Redirect::to("/settings/notifications?saved=1").into_response())
+}
+
+#[derive(Deserialize)]
+struct SoundsForm {
+    enabled: Option<String>,
+    messages: String,
+    sound: String,
+}
+
+async fn save_sounds(
+    user: CurrentUser,
+    State(state): State<AppState>,
+    Form(form): Form<SoundsForm>,
+) -> AppResult<Response> {
+    let settings =
+        match sounds::Settings::from_form(form.enabled.is_some(), &form.messages, &form.sound) {
+            Ok(settings) => settings,
+            Err(message) => {
+                return Ok((
+                    StatusCode::BAD_REQUEST,
+                    render(&state, &user, Some(message), false).await?,
+                )
+                    .into_response());
+            }
+        };
+    let user_id = user.id;
+    state
+        .db
+        .call(move |conn| sounds::save(conn, user_id, &settings))
         .await?;
     Ok(Redirect::to("/settings/notifications?saved=1").into_response())
 }

@@ -246,6 +246,7 @@ pub fn sidebar_with_update(
         |row| row.get(0),
     )?;
     sidebar.paused = crate::notifications::paused_label(conn, user_id, crate::now_ms())?;
+    sidebar.sounds = crate::sounds::settings(conn, user_id)?.enabled;
     if is_admin {
         sidebar.update = updates.notice(conn, user_id, crate::now_ms())?;
     }
