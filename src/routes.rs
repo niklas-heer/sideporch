@@ -413,10 +413,11 @@ fn sign_in_paused(
 
 /// What the login page offers.
 async fn registration(state: &AppState) -> AppResult<views::LoginOptions> {
+    let public_url = state.public_url.clone();
     state
         .db
-        .call(|conn| {
-            let mail = crate::mail::configured(conn)?;
+        .call(move |conn| {
+            let mail = crate::mail::sends_links(conn, public_url.as_deref())?;
             let demo = crate::demo::Demo::load(conn)?;
             Ok(views::LoginOptions {
                 demo: demo.enabled.then_some(demo),

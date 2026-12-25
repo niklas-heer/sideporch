@@ -343,8 +343,15 @@ pub fn use_link_page(token: &str) -> Markup {
     )
 }
 
-/// Where Sideporch sends email through.
-fn mail_fields(mail: &mail::Settings) -> Markup {
+/// Where Sideporch sends email through, and what links in it start with.
+pub struct MailView<'a> {
+    pub settings: &'a mail::Settings,
+    pub link_base: Option<&'a str>,
+}
+
+/// The admin's fields for it.
+fn mail_fields(view: &MailView<'_>) -> Markup {
+    let mail = view.settings;
     html! {
                 fieldset class="space-y-3" {
                     legend class="mb-1 font-bold" { "Email" }
@@ -376,7 +383,12 @@ fn mail_fields(mail: &mail::Settings) -> Markup {
                         span class="field-label" { "Send as" }
                         input name="mail_from" value=(mail.from) placeholder="Sideporch <chat@example.com>" class="field";
                     }
-                    p class="text-sm text-muted dark:text-haint" { "The password is encrypted with the secret key, like automation secrets." }
+                    p class="text-sm text-muted dark:text-haint" {
+                        "The password is encrypted with the secret key, like automation secrets."
+                        @if let Some(link_base) = view.link_base {
+                            " Links in emails start with " code { (link_base) } "."
+                        }
+                    }
                 }
     }
 }
@@ -384,7 +396,7 @@ fn mail_fields(mail: &mail::Settings) -> Markup {
 pub fn policy_page(
     shell: &Shell<'_>,
     policy: Policy,
-    mail: &mail::Settings,
+    mail: &MailView<'_>,
     counts: (i64, i64, i64),
     oidc: &oidc::Setup,
     error: Option<&str>,
@@ -452,7 +464,7 @@ pub fn policy_page(
                 (mail_fields(mail))
                 button type="submit" class="btn" { "Save" }
             }
-            @if mail.configured() {
+            @if mail.settings.configured() {
                 form method="post" action="/admin/sign-in/test-email" class="mt-6 flex flex-wrap items-end gap-2" {
                     label class="min-w-60 flex-1" {
                         span class="field-label" { "Send a test email to" }

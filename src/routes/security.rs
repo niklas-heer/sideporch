@@ -774,7 +774,11 @@ async fn verify(
 // Email links
 
 async fn email_ready(state: &AppState) -> AppResult<bool> {
-    state.db.call(|conn| mail::configured(conn)).await
+    let public_url = state.public_url.clone();
+    state
+        .db
+        .call(move |conn| mail::sends_links(conn, public_url.as_deref()))
+        .await
 }
 
 #[derive(Deserialize, Default)]
@@ -807,7 +811,6 @@ struct SendLinkForm {
 /// or not an account has the address, so nobody learns who is here.
 async fn send_link(
     State(state): State<AppState>,
-    headers: HeaderMap,
     Form(form): Form<SendLinkForm>,
 ) -> AppResult<Markup> {
     let reset = form.purpose == "reset";
@@ -821,6 +824,7 @@ async fn send_link(
     let now = now_ms();
     let vault = std::sync::Arc::clone(&state.vault);
     let lookup = email.clone();
+    let public_url = state.public_url.clone();
     let found = state
         .db
         .call(move |conn| {
@@ -844,11 +848,11 @@ async fn send_link(
             let name = store::user(conn, user_id)?
                 .map(|user| user.display_name)
                 .unwrap_or_default();
-            Ok(Some((name, mail::Settings::load(conn, &vault)?)))
+            let base = mail::link_base(conn, public_url.as_deref())?.ok_or(AppError::NotFound)?;
+            Ok(Some((name, mail::Settings::load(conn, &vault)?, base)))
         })
         .await?;
-    if let Some((name, settings)) = found {
-        let base = base_url(&state, &headers);
+    if let Some((name, settings, base)) = found {
         let (subject, body) = if reset {
             (
                 "Reset your Sideporch password",
@@ -920,7 +924,8 @@ pub(super) async fn render_policy(
     saved: Option<&str>,
 ) -> AppResult<Markup> {
     let vault = std::sync::Arc::clone(&state.vault);
-    let (policy, mail_settings, counts, oidc_setup) = state
+    let public_url = state.public_url.clone();
+    let (policy, mail_settings, link_base, counts, oidc_setup) = state
         .db
         .call(move |conn| {
             let counts = conn.query_row(
@@ -933,6 +938,7 @@ pub(super) async fn render_policy(
             Ok((
                 Policy::load(conn)?,
                 mail::Settings::load(conn, &vault)?,
+                mail::link_base(conn, public_url.as_deref())?,
                 counts,
                 crate::oidc::Setup::load(conn)?,
             ))
@@ -947,7 +953,10 @@ pub(super) async fn render_policy(
     Ok(pages::policy_page(
         &shell,
         policy,
-        &mail_settings,
+        &pages::MailView {
+            settings: &mail_settings,
+            link_base: link_base.as_deref(),
+        },
         counts,
         &oidc_setup,
         error,
@@ -955,10 +964,25 @@ pub(super) async fn render_policy(
     ))
 }
 
-async fn policy_page(user: CurrentUser, State(state): State<AppState>) -> AppResult<Markup> {
+async fn policy_page(
+    user: CurrentUser,
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> AppResult<Markup> {
     if !user.is_admin {
         return Err(AppError::Forbidden);
     }
+    // Email set up by an older version has no address for its links yet.
+    let (public_url, address) = (state.public_url.clone(), base_url(&state, &headers));
+    state
+        .db
+        .call(move |conn| {
+            if mail::link_base(conn, public_url.as_deref())?.is_none() {
+                mail::remember_address(conn, &address)?;
+            }
+            Ok(())
+        })
+        .await?;
     render_policy(&state, &user, None, None).await
 }
 
@@ -985,6 +1009,7 @@ struct PolicyForm {
 async fn save_policy(
     user: CurrentUser,
     State(state): State<AppState>,
+    headers: HeaderMap,
     Form(form): Form<PolicyForm>,
 ) -> AppResult<Response> {
     if !user.is_admin {
@@ -1008,6 +1033,7 @@ async fn save_policy(
         Some(form.mail_password)
     };
     let email_links = form.email_links.is_some();
+    let address = base_url(&state, &headers);
     let (user_id, is_admin) = (user.id, user.is_admin);
     let vault = std::sync::Arc::clone(&state.vault);
     let result = state
@@ -1022,6 +1048,7 @@ async fn save_policy(
                 }));
             }
             mail_settings.save(conn, &vault, password.as_deref())?;
+            mail::remember_address(conn, &address)?;
             if email_links && !mail::configured(conn)? {
                 return Ok(Err("Set up email before turning on sign-in links."));
             }

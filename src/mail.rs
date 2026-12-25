@@ -121,6 +121,31 @@ pub fn configured(conn: &Connection) -> AppResult<bool> {
     )
 }
 
+/// The setting that holds the address an admin last saw this server at.
+const ADDRESS: &str = "mail.address";
+
+/// What sign-in and reset links in emails start with: the public URL, or
+/// the address an admin set email up at. Never the address in the request
+/// that asks for the link: anyone can write one of their own there, and the
+/// link would lead its reader to them.
+pub fn link_base(conn: &Connection, public_url: Option<&str>) -> AppResult<Option<String>> {
+    match public_url {
+        Some(url) => Ok(Some(url.to_owned())),
+        None => Ok(store::setting(conn, ADDRESS)?.filter(|url| !url.is_empty())),
+    }
+}
+
+/// Keeps the address of a page an admin is signed in at, for [`link_base`].
+/// A browser sends an admin's session to no other address, so it's ours.
+pub fn remember_address(conn: &Connection, address: &str) -> AppResult<()> {
+    store::set_setting(conn, ADDRESS, address)
+}
+
+/// Whether links that sign someone in can be emailed.
+pub fn sends_links(conn: &Connection, public_url: Option<&str>) -> AppResult<bool> {
+    Ok(configured(conn)? && link_base(conn, public_url)?.is_some())
+}
+
 /// Sends one plain-text email.
 pub async fn send(settings: &Settings, to: &str, subject: &str, body: &str) -> AppResult<()> {
     if !settings.configured() {

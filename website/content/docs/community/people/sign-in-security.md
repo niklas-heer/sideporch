@@ -74,6 +74,8 @@ Sideporch needs no email. To send sign-in links, password resets and address con
 
 The password is encrypted with the secret key, like [automation secrets](@/docs/integrations/automations/data-and-services.md#secrets). **Send a test email** checks the settings.
 
+The links start with `--public-url`. Without it, they start with the address you were at when you saved the settings; the page shows which one it is.
+
 Then turn on **Sign in with a link by email** if people may sign in with a link instead of their password. The link counts as the first step; a passkey or app code is still asked for where set up.
 
 Sideporch doesn't send notifications by email, only these sign-in messages.
