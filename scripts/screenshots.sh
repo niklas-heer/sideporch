@@ -89,4 +89,6 @@ chmod 755 "$img/$version"
 sed -i.bak "s/^version = \".*\"/version = \"$version\"/" website/data/screenshots.toml
 sed -i.bak -E "s#website/static/img/([0-9]+\.[0-9]+\.[0-9]+/)?#website/static/img/$version/#g" README.md
 rm website/data/screenshots.toml.bak README.md.bak
+rm -f scripts/node_modules
+sh scripts/pictures.sh
 echo "Wrote the screenshots of Sideporch $version to $img/$version/"

@@ -1,0 +1,51 @@
+<!doctype html>
+<!-- The README's header and the picture link previews show, drawn with the
+     website's own stylesheet, porch and floorboards around a real screenshot.
+     scripts/pictures.mjs renders it: ?for=readme or ?for=preview.
+     The partials/ comments below are replaced by the site's templates. -->
+<html lang="en">
+<meta charset="utf-8">
+<title>Sideporch pictures</title>
+<link rel="stylesheet" href="/style.css">
+<style>
+  html, body { background: transparent; }
+  body { display: block; min-height: 0; }
+  .dusk { width: 1280px; height: 600px; border-radius: 28px; }
+  .hero { grid-template-columns: 600px 1fr; column-gap: 0; max-width: none; height: 536px; padding: 0 64px; }
+  .pitch { display: block; padding: 78px 0 0; }
+  .name { display: flex; align-items: center; gap: 22px; font-size: 98px; font-weight: 800; letter-spacing: -0.04em; line-height: 1; color: #fff; }
+  .name img { width: 98px; height: 98px; }
+  .line { margin-top: 32px; max-width: 540px; font-size: 53px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.1; text-wrap: balance; color: var(--on-floor); }
+  .porch { --roof: 78px; max-width: none; margin-top: 8px; padding: 84px 62px 0 50px; }
+  .post.short { top: 66px; }
+  .lamp { top: 58px; }
+  .screen { position: relative; width: 420px; margin: 0 auto; border-radius: 16px; overflow: hidden; box-shadow: 0 2rem 3.5rem -1.5rem rgb(0 0 0 / 0.6); }
+  .screen img { display: block; width: 100%; height: auto; }
+  .deck { height: 64px; }
+  .hills { height: 11rem; }
+  /* Link previews are taller and always light. */
+  .preview .dusk { width: 1200px; height: 630px; border-radius: 0; }
+  .preview .hero { grid-template-columns: 566px 1fr; height: 566px; padding: 0 40px 0 56px; }
+  .preview .pitch { padding-top: 96px; }
+  .preview .name { font-size: 92px; }
+  .preview .name img { width: 92px; height: 92px; }
+  .preview .line { font-size: 50px; }
+  .preview .screen { width: 440px; }
+</style>
+<body>
+  <div class="dusk">
+    <div class="hero">
+      <div class="pitch">
+        <p class="name"><img src="/logo.svg" alt="">Sideporch</p>
+        <p class="line">Team chat on your own server, with no bill per person.</p>
+      </div>
+      <div class="porch">
+        <svg class="roof" viewBox="0 0 640 100" preserveAspectRatio="none"><path d="M10 4 632 92"/></svg>
+        <span class="post tall"></span><span class="post short"></span><span class="lamp"></span>
+        <div class="screen"><picture><source media="(prefers-color-scheme: dark)" srcset="/img/VERSION/detail-poll-dark.webp"><img src="/img/VERSION/detail-poll.webp" alt=""></picture></div>
+      </div>
+    </div>
+    <div class="deck"><!-- partials/hills.html --><!-- partials/boards.html --></div>
+  </div>
+</body>
+</html>

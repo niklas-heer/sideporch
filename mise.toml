@@ -103,5 +103,9 @@ dir = "website"
 run = ["zola check", "mise run site-build"]
 
 [tasks.screenshots]
-description = "Retake every screenshot from a fresh demo server into website/static/img (needs node, cwebp and Chromium)"
+description = "Retake every screenshot from a fresh demo server into website/static/img (needs node, cwebp or magick, and Chromium)"
 run = "sh scripts/screenshots.sh"
+
+[tasks.pictures]
+description = "Remake the README's header and the link preview picture from scripts/pictures.html (needs node, cwebp or magick, and Chromium)"
+run = "sh scripts/pictures.sh"
