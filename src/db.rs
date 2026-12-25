@@ -923,6 +923,15 @@ CREATE INDEX scheduled_messages_due ON scheduled_messages (send_at);
 CREATE INDEX scheduled_by_quoted ON scheduled_messages (quoted_id) WHERE quoted_id IS NOT NULL;
 ",
     ),
+    Migration::Sql(
+        r"
+-- Push notifications belong to the sign-in that asked for them, and end with
+-- it. Older ones are tied to one when their browser next opens a page.
+ALTER TABLE push_subscriptions ADD COLUMN session BLOB REFERENCES sessions(token_hash) ON DELETE CASCADE;
+CREATE INDEX push_subscriptions_session ON push_subscriptions (session);
+CREATE INDEX push_subscriptions_user ON push_subscriptions (user_id);
+",
+    ),
 ];
 
 /// Recreates the search index with prefix indexes, which make the prefix

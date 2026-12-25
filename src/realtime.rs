@@ -8,6 +8,11 @@
 //! the number of people looking, not everyone online. Typing in a direct
 //! conversation is the exception: it reaches its few people wherever they
 //! are, so the sidebar can show it.
+//!
+//! A connection lasts as long as the sign-in it was opened with. The server
+//! checks the session whenever it ends one of that person's, and with every
+//! keepalive, since sessions also expire or are ended by `sideporch
+//! reset-link` in another process.
 
 use std::{
     collections::HashMap,
@@ -18,15 +23,22 @@ use std::{
 use axum::{
     extract::{
         State,
-        ws::{Message as WsMessage, WebSocket, WebSocketUpgrade},
+        ws::{CloseFrame, Message as WsMessage, WebSocket, WebSocketUpgrade},
     },
-    response::Response,
+    http::HeaderMap,
+    response::{IntoResponse, Response},
 };
-use futures_util::{SinkExt, StreamExt};
+use futures_util::{Sink, SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 
-use crate::{AppState, auth::CurrentUser, store};
+use crate::{
+    AppState,
+    access::ClientIp,
+    auth::{self, AuthRejection, CurrentUser},
+    error::AppError,
+    store,
+};
 
 #[derive(Debug, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -130,9 +142,17 @@ struct Envelope {
     everywhere: bool,
 }
 
+/// What goes to every connection.
+enum Signal {
+    Event(Envelope),
+    /// Some of this person's sessions ended; their connections check whether
+    /// it was theirs.
+    SessionsEnded(i64),
+}
+
 #[derive(Clone)]
 pub struct Hub {
-    sender: broadcast::Sender<Arc<Envelope>>,
+    sender: broadcast::Sender<Arc<Signal>>,
     /// Open, visible browser tabs per user. Push notifications skip people
     /// who are looking at Sideporch right now.
     visible: Arc<Mutex<HashMap<i64, usize>>>,
@@ -228,6 +248,13 @@ impl Hub {
         }
     }
 
+    /// After some or all of `user_id`'s sessions ended: closes the
+    /// connections opened with them.
+    pub fn sessions_ended(&self, user_id: i64) {
+        // Sending fails only when nobody is connected, which is fine.
+        drop(self.sender.send(Arc::new(Signal::SessionsEnded(user_id))));
+    }
+
     pub fn publish(&self, audience: Option<Vec<i64>>, event: &Event) {
         self.send(audience, event, false);
     }
@@ -264,7 +291,7 @@ impl Hub {
         };
         match serde_json::to_string(event) {
             // Sending fails only when nobody is connected, which is fine.
-            Ok(json) => drop(self.sender.send(Arc::new(Envelope {
+            Ok(json) => drop(self.sender.send(Arc::new(Signal::Event(Envelope {
                 audience,
                 channel_id: event.channel_id(),
                 json,
@@ -272,7 +299,7 @@ impl Hub {
                 activity,
                 author,
                 everywhere,
-            }))),
+            })))),
             Err(error) => tracing::error!(%error, "could not encode event"),
         }
     }
@@ -353,21 +380,73 @@ impl Viewer {
 /// The shortest gap between two typing notices from one connection.
 const TYPING_INTERVAL: Duration = Duration::from_secs(2);
 
+/// How a connection closes when its session ended; app.js then goes to the
+/// login page.
+const SIGNED_OUT: u16 = 4401;
+
+/// What a connection was opened with.
+struct Opened {
+    user_id: i64,
+    session: Vec<u8>,
+    address: Option<std::net::IpAddr>,
+}
+
 pub async fn connect(
     ws: WebSocketUpgrade,
-    user: CurrentUser,
+    user: Result<CurrentUser, AuthRejection>,
     State(state): State<AppState>,
+    ClientIp(address): ClientIp,
+    headers: HeaderMap,
 ) -> Response {
+    // Opening a socket is a GET, which another site's page can also make.
+    if !auth::is_same_origin(&headers, state.public_url.as_deref()) {
+        return AppError::Forbidden.into_response();
+    }
+    let user = match user {
+        Ok(user) => user,
+        // A page that reconnects after its session ended: browsers don't
+        // tell it why a socket didn't open, so say it over the socket.
+        Err(AuthRejection::Login(_)) => {
+            return ws.on_upgrade(|mut socket| async move { say_goodbye(&mut socket).await });
+        }
+        Err(refused) => return refused.into_response(),
+    };
+    let Some(session) = auth::request_session(&headers) else {
+        return AppError::Forbidden.into_response();
+    };
+    let opened = Opened {
+        user_id: user.id,
+        session,
+        address,
+    };
     // Browsers only send small notes, and events go out one at a time, so
     // small buffers suffice. The defaults (128 kB each) would dominate
     // memory with thousands of people online.
     ws.read_buffer_size(4 * 1024)
         .write_buffer_size(16 * 1024)
         .max_message_size(64 * 1024)
-        .on_upgrade(move |socket| serve(socket, state, user.id))
+        .on_upgrade(move |socket| serve(socket, state, opened))
 }
 
-async fn serve(socket: WebSocket, state: AppState, user_id: i64) {
+/// Whether the session a connection was opened with still lets its person
+/// in. A database that can't answer right now ends nothing.
+async fn still_welcome(state: &AppState, opened: &Opened) -> bool {
+    if opened
+        .address
+        .is_some_and(|address| state.access.address_ban(address).is_some())
+    {
+        return false;
+    }
+    let (user_id, session) = (opened.user_id, opened.session.clone());
+    state
+        .db
+        .call(move |conn| auth::session_open(conn, &session, user_id))
+        .await
+        .unwrap_or(true)
+}
+
+async fn serve(socket: WebSocket, state: AppState, opened: Opened) {
+    let user_id = opened.user_id;
     let mut events = state.hub.sender.subscribe();
     let (mut sink, mut stream) = socket.split();
     let mut keepalive = tokio::time::interval(Duration::from_secs(25));
@@ -378,13 +457,21 @@ async fn serve(socket: WebSocket, state: AppState, user_id: i64) {
     loop {
         tokio::select! {
             event = events.recv() => match event {
-                Ok(envelope) => {
-                    if let Some(text) = viewer.pick(user_id, &envelope)
-                        && sink.send(WsMessage::Text(text.to_owned().into())).await.is_err()
-                    {
-                        break;
+                Ok(signal) => match &*signal {
+                    Signal::Event(envelope) => {
+                        if let Some(text) = viewer.pick(user_id, envelope)
+                            && sink.send(WsMessage::Text(text.to_owned().into())).await.is_err()
+                        {
+                            break;
+                        }
                     }
-                }
+                    Signal::SessionsEnded(user) => {
+                        if *user == user_id && !still_welcome(&state, &opened).await {
+                            say_goodbye(&mut sink).await;
+                            break;
+                        }
+                    }
+                },
                 // The client fell behind; it reloads to catch up.
                 Err(broadcast::error::RecvError::Lagged(_)) => {
                     if sink.send(WsMessage::Text(r#"{"type":"resync"}"#.into())).await.is_err() {
@@ -437,6 +524,10 @@ async fn serve(socket: WebSocket, state: AppState, user_id: i64) {
                 Some(Ok(_)) => {}
             },
             _ = keepalive.tick() => {
+                if !still_welcome(&state, &opened).await {
+                    say_goodbye(&mut sink).await;
+                    break;
+                }
                 if sink.send(WsMessage::Ping(Vec::new().into())).await.is_err() {
                     break;
                 }
@@ -445,6 +536,16 @@ async fn serve(socket: WebSocket, state: AppState, user_id: i64) {
     }
     state.hub.set_visible(user_id, visible, false);
     state.hub.disconnected(user_id, viewer.reading());
+}
+
+/// Closes a connection whose session ended.
+async fn say_goodbye(sink: &mut (impl Sink<WsMessage> + Unpin + Send)) {
+    let close = WsMessage::Close(Some(CloseFrame {
+        code: SIGNED_OUT,
+        reason: "signed out".into(),
+    }));
+    // It may be gone already.
+    drop(sink.send(close).await);
 }
 
 /// Tells the channel's readers that `user_id` is writing, or stopped.

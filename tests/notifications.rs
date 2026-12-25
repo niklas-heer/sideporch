@@ -314,3 +314,17 @@ async fn a_quoted_reply_pushes_once_unless_the_channel_is_muted() {
         .await;
     assert!(!pushed(&mut setup.pushes, short).await);
 }
+
+#[tokio::test]
+async fn a_device_that_is_signed_out_gets_no_push() {
+    let mut setup = setup().await;
+    let wait = Duration::from_secs(10);
+    assert_eq!(
+        setup.admin.send(setup.dm, "one", None).await,
+        StatusCode::NO_CONTENT
+    );
+    assert!(pushed(&mut setup.pushes, wait).await);
+    setup.bea.post("/logout", &[]).await;
+    setup.admin.send(setup.dm, "two", None).await;
+    assert!(!pushed(&mut setup.pushes, Duration::from_millis(500)).await);
+}

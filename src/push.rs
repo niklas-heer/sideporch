@@ -11,7 +11,7 @@ use axum::{
     Json,
     body::Bytes,
     extract::State,
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
 };
 use base64ct::{Base64UrlUnpadded, Encoding as _};
@@ -30,7 +30,7 @@ use web_push_native::{
 
 use crate::{
     AppState,
-    auth::CurrentUser,
+    auth::{self, CurrentUser},
     error::{AppError, AppResult},
     now_ms,
     store::{self, Author, Message, PushSubscription},
@@ -261,8 +261,10 @@ pub async fn public_key(_: CurrentUser, State(state): State<AppState>) -> Respon
 pub async fn subscribe(
     user: CurrentUser,
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(subscription): Json<SubscriptionJson>,
 ) -> AppResult<StatusCode> {
+    let session = auth::request_session(&headers).ok_or(AppError::Forbidden)?;
     let keys = subscription
         .keys
         .ok_or_else(|| AppError::bad_request("The subscription has no keys."))?;
@@ -285,7 +287,12 @@ pub async fn subscribe(
     let now = now_ms();
     state
         .db
-        .call(move |conn| store::save_push_subscription(conn, &record, now))
+        .call(move |conn| {
+            if !auth::session_open(conn, &session, record.user_id)? {
+                return Err(AppError::Forbidden);
+            }
+            store::save_push_subscription(conn, &record, &session, now)
+        })
         .await?;
     Ok(StatusCode::NO_CONTENT)
 }

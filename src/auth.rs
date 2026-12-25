@@ -94,12 +94,17 @@ pub fn still_signed_in(
     let Some(session) = session else {
         return Ok(false);
     };
-    let alive: bool = conn.query_row(
-        "SELECT EXISTS (SELECT 1 FROM sessions WHERE token_hash = ?1 AND user_id = ?2 AND expires_at > ?3)",
+    Ok(session_open(conn, session, user_id)? && !crate::security::recovering(conn, user_id)?)
+}
+
+/// Whether a session still exists and its account is active.
+pub fn session_open(conn: &rusqlite::Connection, session: &[u8], user_id: i64) -> AppResult<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM sessions s JOIN users u ON u.id = s.user_id
+             WHERE s.token_hash = ?1 AND s.user_id = ?2 AND s.expires_at > ?3 AND u.deactivated_at IS NULL)",
         params![session, user_id, now_ms()],
         |row| row.get(0),
-    )?;
-    Ok(alive && !crate::security::recovering(conn, user_id)?)
+    )?)
 }
 
 /// Creates a session and returns the `Set-Cookie` value for it.
@@ -275,18 +280,25 @@ pub async fn lookup_session(state: &AppState, token: String) -> AppResult<Option
         .await
 }
 
+/// Signs one session out. Its push subscription goes with it (see db.rs).
 pub async fn end_session(state: &AppState, token: String) -> AppResult<()> {
     let token_hash = hash_token(&token);
-    state
+    let user_id: Option<i64> = state
         .db
         .call(move |conn| {
-            conn.execute(
-                "DELETE FROM sessions WHERE token_hash = ?1",
-                params![token_hash],
-            )?;
-            Ok(())
+            Ok(conn
+                .query_row(
+                    "DELETE FROM sessions WHERE token_hash = ?1 RETURNING user_id",
+                    params![token_hash],
+                    |row| row.get(0),
+                )
+                .optional()?)
         })
-        .await
+        .await?;
+    if let Some(user_id) = user_id {
+        state.hub.sessions_ended(user_id);
+    }
+    Ok(())
 }
 
 /// Rejection for [`CurrentUser`]: a redirect to the login page, which
@@ -382,7 +394,9 @@ pub async fn same_origin(State(state): State<AppState>, request: Request, next: 
     }
 }
 
-fn is_same_origin(headers: &HeaderMap, public_url: Option<&str>) -> bool {
+/// Whether a request comes from this server's own pages, or not from a
+/// browser at all.
+pub fn is_same_origin(headers: &HeaderMap, public_url: Option<&str>) -> bool {
     if headers
         .get("sec-fetch-site")
         .and_then(|value| value.to_str().ok())

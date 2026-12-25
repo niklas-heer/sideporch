@@ -16,6 +16,7 @@
 mod common;
 
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use base64ct::{Base64UrlUnpadded, Encoding as _};
 use common::{Browser, admin, between, invite, location, start};
@@ -1133,4 +1134,86 @@ async fn email_confirms_addresses_signs_in_and_resets_passwords() {
     assert_eq!(location(&response), "/");
     let (_, response) = sign_in(&server, "ada", "a brand new one").await;
     assert_eq!(location(&response), "/");
+}
+
+#[tokio::test]
+async fn emailed_links_never_follow_the_address_a_request_claims() {
+    let server = start().await;
+    let ada = admin(&server).await;
+    let mails = with_email(&ada).await;
+    let page = ada.page("/admin/sign-in").await;
+    assert!(page.contains(&format!("start with <code>{}</code>", server.base)));
+
+    let anonymous = Browser::anonymous(&server);
+    anonymous
+        .client
+        .post(anonymous.url("/login/email"))
+        .header("x-forwarded-host", "evil.example")
+        .form(&[("email", "ada@example.com"), ("purpose", "reset")])
+        .send()
+        .await
+        .unwrap();
+    let mail = mails.lock().unwrap().last().unwrap().replace("=\n", "");
+    assert!(mail.contains(&format!("{}/reset/", server.base)), "{mail}");
+    assert!(!mail.contains("evil.example"));
+}
+
+/// Waits for the server to close `live`, and returns the code it gave.
+async fn closed_with(live: &mut common::Live) -> Option<u16> {
+    live.closed(Duration::from_secs(5)).await
+}
+
+#[tokio::test]
+async fn live_updates_end_with_the_sign_in() {
+    let server = start().await;
+    let ada = admin(&server).await;
+    let bea = invite(&server, &ada, "Bea", "bea").await;
+    let bea_id = bea.user_id().await;
+
+    // Signing out ends that browser's connection, not the person's others.
+    let (elsewhere, _) = sign_in(&server, "bea", "a long password").await;
+    let mut here = bea.live().await;
+    let mut there = elsewhere.live().await;
+    elsewhere.post("/logout", &[]).await;
+    assert_eq!(closed_with(&mut there).await, Some(4401));
+    assert_eq!(here.closed(Duration::from_millis(300)).await, None);
+
+    // Neither may someone who was deactivated keep listening.
+    ada.post(&format!("/people/{bea_id}/deactivate"), &[]).await;
+    assert_eq!(closed_with(&mut here).await, Some(4401));
+
+    // A page that reconnects without a session hears why.
+    let mut late = bea.live().await;
+    assert_eq!(closed_with(&mut late).await, Some(4401));
+}
+
+#[tokio::test]
+async fn another_sites_page_cannot_open_a_live_connection() {
+    let server = start().await;
+    let ada = admin(&server).await;
+    let handshake = |origin: String| {
+        ada.client
+            .get(ada.url("/ws"))
+            .header("cookie", &ada.cookie)
+            .header("connection", "upgrade")
+            .header("upgrade", "websocket")
+            .header("sec-websocket-version", "13")
+            .header("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ==")
+            .header("origin", origin)
+            .send()
+    };
+    let refused = handshake("https://evil.example".to_owned()).await.unwrap();
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+    let opened = handshake(server.base.clone()).await.unwrap();
+    assert_eq!(opened.status(), StatusCode::SWITCHING_PROTOCOLS);
+}
+
+#[tokio::test]
+async fn pages_are_not_kept_for_after_signing_out() {
+    let server = start().await;
+    let ada = admin(&server).await;
+    let page = ada.get("/home").await;
+    assert_eq!(page.headers()["cache-control"], "no-store");
+    let icon = ada.get("/favicon.ico").await;
+    assert_ne!(icon.headers()["cache-control"], "no-store");
 }

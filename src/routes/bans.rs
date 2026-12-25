@@ -172,5 +172,6 @@ async fn ban_person(
         })
         .await?;
     state.access.reload(&state).await?;
+    state.hub.sessions_ended(user_id);
     Ok(Redirect::to(&format!("/people/{user_id}")))
 }

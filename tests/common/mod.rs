@@ -349,6 +349,22 @@ impl Live {
             .unwrap();
     }
 
+    /// The code the server closes the connection with, or `None` if it is
+    /// still open after `wait`.
+    pub async fn closed(&mut self, wait: Duration) -> Option<u16> {
+        let deadline = tokio::time::Instant::now() + wait;
+        loop {
+            let message = tokio::time::timeout_at(deadline, self.socket.next())
+                .await
+                .ok()?;
+            match message {
+                Some(Ok(Message::Close(frame))) => return frame.map(|frame| frame.code.into()),
+                Some(Ok(_)) => {}
+                Some(Err(_)) | None => panic!("the connection broke off without a close frame"),
+            }
+        }
+    }
+
     /// The next event, or `None` if nothing arrives within `wait`.
     pub async fn next_event(&mut self, wait: Duration) -> Option<serde_json::Value> {
         let deadline = tokio::time::Instant::now() + wait;

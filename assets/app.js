@@ -941,10 +941,15 @@
         console.error("sideporch: bad event", error);
       }
     });
-    socket.addEventListener("close", () => {
+    socket.addEventListener("close", (event) => {
       document.removeEventListener("visibilitychange", sendVisibility);
       window.removeEventListener("focus", sendFocus);
       window.removeEventListener("blur", sendFocus);
+      // Signed out, here or elsewhere: this page may not stay on screen.
+      if (event.code === 4401) {
+        location.reload();
+        return;
+      }
       missedSince = true;
       showReconnecting(true);
       setTimeout(connect, backoff(liveAttempts, 30000));
@@ -2358,7 +2363,10 @@
 
   // The bell in the sidebar turns push notifications on and off for this
   // browser. On iPhone and iPad this needs Sideporch added to the home screen.
+  const PUSH_TOLD = "sideporch:push-told";
   async function setupPush() {
+    // Without the app around it, this is a page for people who are signed out.
+    if (!app) sessionStorage.removeItem(PUSH_TOLD);
     if (!("serviceWorker" in navigator)) return;
     // The worker also shows the offline page, so register it everywhere.
     const registration = await navigator.serviceWorker.register("/sw.js");
@@ -2369,11 +2377,18 @@
       const state = toggle.querySelector("[data-push-state]");
       if (state) state.textContent = subscribed ? "On" : "Off";
     };
-    show(Boolean(await registration.pushManager.getSubscription()));
+    const post = (url, subscription) =>
+      fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(subscription) });
+    const current = await registration.pushManager.getSubscription();
+    show(Boolean(current));
     toggle.hidden = false;
+    // The server forgets a subscription when its session ends, so tell it
+    // again, once per tab and sign-in.
+    if (current && sessionStorage.getItem(PUSH_TOLD) === null) {
+      const response = await post("/push/subscriptions", current.toJSON());
+      if (response.ok) sessionStorage.setItem(PUSH_TOLD, "1");
+    }
     toggle.addEventListener("click", async () => {
-      const post = (url, subscription) =>
-        fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(subscription) });
       const existing = await registration.pushManager.getSubscription();
       if (existing) {
         await post("/push/unsubscribe", existing.toJSON());

@@ -134,6 +134,7 @@ async fn change_password(
     if !saved {
         return Err(AppError::Forbidden);
     }
+    state.hub.sessions_ended(user_id);
     Ok(render_account(&state, &user, None, true)
         .await?
         .into_response())
@@ -202,6 +203,7 @@ async fn reset(
             "This reset link has expired or was already used. Ask for a new one.".to_owned(),
         ));
     }
+    state.hub.sessions_ended(user_id);
     // A reset replaces the password, not a passkey or authenticator app.
     super::security::after_first_step(&state, user_id, None).await
 }
@@ -271,6 +273,7 @@ async fn deactivate(
         .db
         .call(move |conn| store::set_deactivated(conn, user_id, Some(now)))
         .await?;
+    state.hub.sessions_ended(user_id);
     Ok(Redirect::to(&format!("/people/{user_id}")))
 }
 

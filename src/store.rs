@@ -588,7 +588,15 @@ pub fn user_exists(conn: &Connection, id: i64) -> AppResult<bool> {
 
 pub fn delete_expired_sessions(conn: &Connection, now: i64) -> AppResult<usize> {
     conn.execute("DELETE FROM password_resets WHERE expires_at <= ?1", [now])?;
-    Ok(conn.execute("DELETE FROM sessions WHERE expires_at <= ?1", [now])?)
+    let expired = conn.execute("DELETE FROM sessions WHERE expires_at <= ?1", [now])?;
+    // Subscriptions from before they belonged to a session end with their
+    // person's last one.
+    conn.execute(
+        "DELETE FROM push_subscriptions
+         WHERE session IS NULL AND user_id NOT IN (SELECT user_id FROM sessions)",
+        [],
+    )?;
+    Ok(expired)
 }
 
 pub fn password_hash(conn: &Connection, user_id: i64) -> AppResult<Option<String>> {
@@ -616,10 +624,18 @@ pub fn set_password(conn: &Connection, user_id: i64, hash: &str) -> AppResult<()
 }
 
 /// Signs someone out everywhere, except the session with `keep`.
+/// Their push subscriptions go too, so a device that is signed out shows
+/// nothing any more. Callers with a running server also tell its
+/// connections, with [`crate::realtime::Hub::sessions_ended`].
 pub fn end_sessions(conn: &Connection, user_id: i64, keep: Option<&[u8]>) -> AppResult<()> {
     conn.execute(
         "DELETE FROM sessions WHERE user_id = ?1 AND token_hash IS NOT ?2",
         params![user_id, keep],
+    )?;
+    // Subscriptions from before they belonged to a session.
+    conn.execute(
+        "DELETE FROM push_subscriptions WHERE user_id = ?1 AND session IS NULL",
+        [user_id],
     )?;
     Ok(())
 }
@@ -936,8 +952,16 @@ pub fn audience(conn: &Connection, channel_id: i64) -> AppResult<Option<Vec<i64>
     if kind != "dm" && !private {
         return Ok(None);
     }
-    members(conn, channel_id)
-        .map(|members| Some(members.into_iter().map(|member| member.id).collect()))
+    // Someone deactivated stays a member, in case they come back, but gets
+    // nothing meanwhile.
+    let mut statement = conn.prepare(
+        "SELECT cm.user_id FROM channel_members cm JOIN users u ON u.id = cm.user_id
+         WHERE cm.channel_id = ?1 AND u.deactivated_at IS NULL",
+    )?;
+    let audience = statement
+        .query_map([channel_id], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    Ok(Some(audience))
 }
 
 /// People in a private channel or a direct conversation.
@@ -3121,15 +3145,18 @@ pub struct PushSubscription {
     pub auth: String,
 }
 
+/// Saves a subscription for as long as `session` lasts.
 pub fn save_push_subscription(
     conn: &Connection,
     subscription: &PushSubscription,
+    session: &[u8],
     now: i64,
 ) -> AppResult<()> {
     conn.execute(
-        "INSERT INTO push_subscriptions (endpoint, user_id, p256dh, auth, created_at) VALUES (?1, ?2, ?3, ?4, ?5)
-         ON CONFLICT (endpoint) DO UPDATE SET user_id = excluded.user_id, p256dh = excluded.p256dh, auth = excluded.auth",
-        params![subscription.endpoint, subscription.user_id, subscription.p256dh, subscription.auth, now],
+        "INSERT INTO push_subscriptions (endpoint, user_id, p256dh, auth, created_at, session) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT (endpoint) DO UPDATE SET user_id = excluded.user_id, p256dh = excluded.p256dh, auth = excluded.auth,
+             session = excluded.session",
+        params![subscription.endpoint, subscription.user_id, subscription.p256dh, subscription.auth, now, session],
     )?;
     Ok(())
 }
@@ -3149,10 +3176,11 @@ pub fn delete_push_subscription(
 pub fn push_subscriptions(conn: &Connection, user_ids: &[i64]) -> AppResult<Vec<PushSubscription>> {
     let ids = serde_json::to_string(user_ids).map_err(crate::error::AppError::internal)?;
     let mut statement = conn.prepare(
-        "SELECT endpoint, user_id, p256dh, auth FROM push_subscriptions
-         WHERE user_id IN (SELECT value FROM json_each(?1))",
+        "SELECT endpoint, user_id, p256dh, auth FROM push_subscriptions p
+         WHERE user_id IN (SELECT value FROM json_each(?1)) AND (session IS NULL OR EXISTS (
+             SELECT 1 FROM sessions s WHERE s.token_hash = p.session AND s.expires_at > ?2))",
     )?;
-    let subscriptions = statement.query_map([ids], |row| {
+    let subscriptions = statement.query_map(params![ids, crate::now_ms()], |row| {
         Ok(PushSubscription {
             endpoint: row.get(0)?,
             user_id: row.get(1)?,

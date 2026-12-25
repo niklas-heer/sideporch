@@ -165,6 +165,11 @@ async fn security_headers(request: Request, next: Next) -> Response {
              script-src 'self'; connect-src 'self' https://api.klipy.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
         ),
     );
+    // Pages hold what only their reader may see. Without this, the Back
+    // button shows them again after signing out.
+    headers
+        .entry(header::CACHE_CONTROL)
+        .or_insert(HeaderValue::from_static("no-store"));
     headers.insert(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
