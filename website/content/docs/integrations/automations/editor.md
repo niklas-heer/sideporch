@@ -10,19 +10,20 @@ Every automation and library is written in the editor, under **Automations** in 
 
 ## The page at a glance
 
-- **Name**: for automations, the name their messages and reactions appear under. For libraries, the name other scripts pass to `require`.
-- **Lua script**: the editor itself, with **Format**, **Test** and **Ask AI** above it, and the problems the linter found below it.
+- **Name**: for automations, the name their messages and reactions appear under. For libraries, the name other scripts pass to `require`, or `import` in Morrow.
+- **Language**: Lua or [Morrow](@/docs/integrations/automations/morrow.md), for new scripts. It stays the same once the script is saved.
+- **Script**: the editor itself, with **Format**, **Test** and **Ask AI** above it, and the problems the linter found below it.
 - **Run this automation**: the switch. Switched off, the script is saved but doesn't run. Libraries have no switch; they run when an automation loads them.
-- On the right, or below on narrow screens: **Listens to**, **Test run** and **Ask AI**.
+- On the right, or below on narrow screens: **Listens to**, **Test run** and **Ask AI**, and for Morrow scripts **What it may do**.
 - Further down, for saved automations: the **Webhook** URL, **Recent runs** and **History**, and at the bottom **What scripts can do**, the whole API reference, so you don't have to leave the page.
 
 The buttons under the editor save, **Export** the automation to share it (see [Sharing](@/docs/integrations/automations/sharing.md)), and delete it.
 
 ## Writing
 
-The editor highlights Lua, numbers lines, and keeps the indentation: <kbd>Enter</kbd> indents one level after `function`, `then`, `do` and opening brackets, and `end` moves back out on its own.
+The editor highlights Lua and Morrow, numbers lines, and keeps the indentation: <kbd>Enter</kbd> indents one level after `function`, `then`, `do` and opening brackets, and `end` moves back out on its own.
 
-Type `sideporch.` and it suggests the API's functions with their arguments; <kbd>Ctrl</kbd>+<kbd>Space</kbd> asks for suggestions anywhere. <kbd>↑</kbd> <kbd>↓</kbd> choose one, <kbd>Enter</kbd> or <kbd>Tab</kbd> takes it, <kbd>Esc</kbd> closes the list.
+Type `sideporch.` and it suggests the API's functions with their arguments; <kbd>Ctrl</kbd>+<kbd>Space</kbd> asks for suggestions anywhere. <kbd>↑</kbd> <kbd>↓</kbd> choose one, <kbd>Enter</kbd> or <kbd>Tab</kbd> takes it, <kbd>Esc</kbd> closes the list. In a Morrow script, start a line with `on` and it offers whole handlers.
 
 | Keys | What they do |
 | --- | --- |
@@ -40,18 +41,20 @@ Without JavaScript the editor is a plain text box, and saving still works.
 
 ## The linter
 
-A moment after you stop typing, Sideporch checks the script with [selene](https://github.com/Kampfkarren/selene), set up for the sandbox. It catches what goes wrong most in short scripts:
+A moment after you stop typing, Sideporch checks the script. Lua goes through [selene](https://github.com/Kampfkarren/selene), set up for the sandbox. It catches what goes wrong most in short scripts:
 
 - **Typos in the API**, like `sideporch.pots`, and functions called with the wrong number of arguments.
 - **Variables that don't exist**, usually a misspelled name, and ones you set but never use.
 - **What the sandbox doesn't have**, like `os.execute` or `io.open`, with a note that it's missing on purpose.
 - **Syntax errors**, such as a missing `end`.
 
+Morrow goes through its own compiler, which also finds wrong types, missing cases and misspelled fields. For many mistakes it knows the correction: press **Fix** next to the problem.
+
 The count shows above the editor (*2 errors, 1 warning*), mistakes are underlined, and each problem is listed below the editor with its line. Click one to jump there. Saving works either way, but a script with a syntax error won't load, and an undefined name usually means an error when that line runs.
 
 ## The formatter
 
-**Format** (<kbd>Shift</kbd>+<kbd>Alt</kbd>+<kbd>F</kbd>) rewrites the script with [StyLua](https://github.com/JohnnyMorganz/StyLua): two spaces of indentation, consistent quotes and spacing, long calls wrapped. It only changes layout, never what the script does, and <kbd>Ctrl</kbd>+<kbd>Z</kbd> undoes it.
+**Format** (<kbd>Shift</kbd>+<kbd>Alt</kbd>+<kbd>F</kbd>) rewrites the script with [StyLua](https://github.com/JohnnyMorganz/StyLua), or Morrow's own formatter: consistent indentation, quotes and spacing, long calls wrapped. It only changes layout, never what the script does, and <kbd>Ctrl</kbd>+<kbd>Z</kbd> undoes it.
 
 ## Test runs
 
@@ -72,11 +75,13 @@ Choose what to simulate:
 | **A new channel** | its name | `channel_created` |
 | **Loading only** | nothing | nothing; checks the script loads and lists what it registers |
 
-The result shows, in order, what the script printed and what it would have done (`→ post in #general: …`), any error with its line, private answers, and the webhook response. It also says how many handlers ran, how long the run took (in microseconds, µs, when it's under a millisecond, as in **Recent runs**) and how many instructions it used, which tells you how close it comes to the [limits](@/docs/integrations/automations/limits.md). *No handler matched this event* means the filter or pattern didn't match.
+The result shows, in order, what the script printed and what it would have done (`→ post in #general: …`), any error with its line, private answers, and the webhook response. It also says how many handlers ran, how long the run took (in microseconds, µs, when it's under a millisecond, as in **Recent runs**) and how many instructions (in Morrow, how much fuel) it used, which tells you how close it comes to the [limits](@/docs/integrations/automations/limits.md). *No handler matched this event* means the filter or pattern didn't match.
 
 **Make real HTTP requests** is on by default, so a script that calls an API gets real answers. Turn it off to test without reaching the outside world; `sideporch.http` then raises *requests are switched off in this run*. Secrets are available in test runs, and their values are hidden in the output.
 
 For a library, a test run loads it and lists the names it exports.
+
+A Morrow script can carry [its own tests](@/docs/integrations/automations/morrow.md#tests-in-the-script). They run first, and the result lists each one.
 
 ## Listens to
 

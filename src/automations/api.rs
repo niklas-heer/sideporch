@@ -503,15 +503,16 @@ mod tests {
             .expect("the reference starts with its title");
         format!(
             "+++\n\
-             title = \"API reference\"\n\
-             description = \"Every sideporch function automations can call, and the tables their handlers receive.\"\n\
-             weight = 9\n\
+             title = \"Lua reference\"\n\
+             description = \"Every sideporch function Lua automations can call, and the tables their handlers receive.\"\n\
+             weight = 11\n\
              aliases = [\"/docs/integrations/automation-api/\"]\n\n\
              [extra]\n\
              edit_path = \"src/automations/api.rs\"\n\
              +++\n\n\
              <!-- Generated from src/automations/api.rs. Change the API there, then run\n     \
              SIDEPORCH_BLESS=1 cargo test website_page_is_current -->\n\n\
+             For automations in Morrow, see the [Morrow reference](@/docs/integrations/automations/morrow-api.md).\n\n\
              {{% raw %}}\n{body}{{% endraw %}}\n"
         )
     }

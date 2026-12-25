@@ -44,7 +44,7 @@ flowchart LR
 - **Pages are made on the server.** Every page is HTML rendered by [maud](https://maud.lambda.xyz), styled with utility classes compiled into one stylesheet when Sideporch is built. Pages work without JavaScript; one small script adds live updates, sending without reloading, the emoji picker and other comforts.
 - **Live updates** travel over one WebSocket per open tab. A message is rendered once and sent to the tabs that show its channel; the others only hear that the channel has something new.
 - **One database**: [SQLite](https://sqlite.org) in write-ahead-log mode holds people, channels, messages, settings and the search index. File contents live next to it on disk.
-- **Automations** run Lua 5.4 in a sandbox, each on its own thread with its own database connection, so one slow script never holds up chat.
+- **Automations** run Lua 5.4 or Morrow in a sandbox, each on its own thread with its own database connection, so one slow script never holds up chat.
 - **Background tasks** deliver reminders and scheduled messages, write scheduled backups, check for updates, deliver to connected servers, clean up old data, and reset demo servers.
 
 The program is built as a single static file for Linux (x86-64 and ARM), and for macOS; the container image contains nothing else.

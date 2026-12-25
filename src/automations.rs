@@ -1,12 +1,15 @@
-//! Automations: small Lua scripts that admins write in the browser.
+//! Automations: small scripts that admins write in the browser, in Lua or
+//! in Morrow.
 //!
-//! Every enabled automation runs on its own thread ([`worker`]) with its own
-//! sandboxed Lua 5.4 state ([`sandbox`]). Scripts react to events, webhook
-//! requests, slash commands and schedules through a `sideporch` table
-//! described in [`api`]; [`tooling`] lints and formats them. Library
-//! automations hold shared code that other scripts `require`.
+//! Every enabled automation runs on its own thread ([`worker`]). [`engine`]
+//! holds what both languages share. Lua scripts run in a sandboxed Lua 5.4
+//! state ([`sandbox`]) and use the `sideporch` table described in [`api`];
+//! Morrow scripts are type-checked programs ([`morrow`]). Both react to
+//! events, webhook requests, slash commands and schedules; [`tooling`] lints
+//! and formats them. Library automations hold code that other scripts in the
+//! same language share.
 //!
-//! Each call has an instruction budget and each state a memory limit, so a
+//! Each call has a budget and each script a memory limit, so a
 //! runaway script fails with an error instead of stalling the server.
 //! Messages and reactions from automations never trigger automations.
 //! Calls that print, act, or fail are kept in a per-script run log, with
@@ -16,8 +19,10 @@ pub mod api;
 pub mod bundle;
 pub mod catalogue;
 pub mod cron;
+pub mod engine;
 pub mod events;
 pub mod http;
+pub mod morrow;
 pub mod sandbox;
 pub mod settings;
 pub mod tooling;
@@ -35,12 +40,12 @@ use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc as async_mpsc, oneshot};
 
+use engine::{Action, ChannelRef, Outcome, Script};
+pub use engine::{Language, Libraries, Permission, Triggers, WebhookResponse};
 pub use events::{
     ButtonEvent, ChannelEvent, CommandCall, Event, MemberEvent, MessageEvent, ReactionEvent,
     WebhookRequest,
 };
-use sandbox::{Action, ChannelRef, Outcome, Script};
-pub use sandbox::{Triggers, WebhookResponse};
 pub use worker::CommandReply;
 use worker::{Job, Worker};
 
@@ -59,8 +64,11 @@ pub const KIND_LIBRARY: &str = "library";
 /// Longest script Sideporch accepts, in bytes.
 pub const MAX_SOURCE_BYTES: usize = 100_000;
 
-/// Library names: what `require` takes.
-pub fn valid_library_name(name: &str) -> bool {
+/// Library names: what Lua's `require` and Morrow's `import` take.
+pub fn valid_library_name(language: Language, name: &str) -> bool {
+    if language == Language::Morrow && morrow::check::RESERVED.contains(&name) {
+        return false;
+    }
     let mut chars = name.chars();
     chars.next().is_some_and(|c| c.is_ascii_lowercase())
         && name.len() <= 40
@@ -234,11 +242,7 @@ impl Automations {
                 ))
             })
             .await?;
-        let libraries: HashMap<String, String> = automations
-            .iter()
-            .filter(|automation| automation.kind == KIND_LIBRARY)
-            .map(|library| (library.name.clone(), library.source.clone()))
-            .collect();
+        let libraries = Libraries::from_automations(&automations);
         let shared = worker::Shared {
             db_path: self.inner.db_path.clone(),
             actions: self.inner.actions.clone(),
@@ -651,10 +655,13 @@ pub struct TestReport {
     /// How many handlers the simulated event reached.
     pub called: usize,
     pub response: Option<WebhookResponse>,
-    pub instructions: u32,
+    /// Lua instructions, or Morrow's fuel.
+    pub instructions: u64,
     pub duration_ms: f64,
     /// The same, as people read it: see [`duration_text`].
     pub duration: String,
+    /// The results of the script's own tests; only Morrow has them.
+    pub tests: Vec<morrow::check::TestResult>,
 }
 
 /// How long a run took, as people read it: "38 µs" or "4.2 ms". Quick
@@ -690,7 +697,7 @@ pub struct RunReport {
 /// What a dry run may use.
 pub struct TestContext {
     pub data: HashMap<String, String>,
-    pub libraries: HashMap<String, String>,
+    pub libraries: Libraries,
     pub secrets: BTreeMap<String, String>,
     pub settings: Settings,
     /// What `sideporch.setting` answers: the automation's own settings.
@@ -707,11 +714,7 @@ impl TestContext {
         automation_id: Option<i64>,
         http: bool,
     ) -> AppResult<Self> {
-        let libraries = store::automations(conn)?
-            .into_iter()
-            .filter(|automation| automation.kind == KIND_LIBRARY)
-            .map(|library| (library.name, library.source))
-            .collect();
+        let libraries = Libraries::from_automations(&store::automations(conn)?);
         Ok(Self {
             data: automation_id
                 .map(|id| store::automation_values(conn, id))
@@ -741,7 +744,15 @@ impl TestContext {
 /// saved data, so nothing in Sideporch changes. HTTP requests are real
 /// when the context allows them. Blocks, and needs to be called from a
 /// thread that belongs to the Tokio runtime's blocking pool.
-pub fn test(name: &str, source: &str, context: TestContext, trigger: &TestTrigger) -> TestReport {
+///
+/// A Morrow script's own tests run too, and the report fails if one does.
+pub fn test(
+    name: &str,
+    language: Language,
+    source: &str,
+    context: TestContext,
+    trigger: &TestTrigger,
+) -> TestReport {
     let http = if context.http {
         http::Http::new(context.settings.allow_private_network)
             .ok()
@@ -750,16 +761,17 @@ pub fn test(name: &str, source: &str, context: TestContext, trigger: &TestTrigge
         None
     };
     let secrets = Arc::new(context.secrets);
-    let environment = sandbox::dry_environment(
+    let libraries = Arc::new(context.libraries);
+    let environment = engine::dry_environment(
         name,
         context.data,
-        Arc::new(context.libraries),
+        Arc::clone(&libraries),
         Arc::clone(&secrets),
         Arc::new(context.declared),
         http,
         context.settings.zone(),
     );
-    let (script, mut outcome) = sandbox::load(&environment, source);
+    let (mut script, mut outcome) = engine::load(&environment, language, source);
     let mut report = TestReport {
         ok: false,
         error: None,
@@ -772,10 +784,14 @@ pub fn test(name: &str, source: &str, context: TestContext, trigger: &TestTrigge
         instructions: 0,
         duration_ms: 0.0,
         duration: String::new(),
+        tests: Vec::new(),
     };
-    if let Some(script) = &script {
+    if let Some(script) = &mut script {
         report.triggers = script.triggers();
-        report.exports.clone_from(&script.exports);
+        report.exports = script.exports().to_vec();
+        if language == Language::Morrow {
+            report.tests = morrow::check::run_tests(source, &libraries);
+        }
         if outcome.error.is_none() {
             let (simulated, response, called) = simulate(script, trigger);
             outcome.absorb(simulated);
@@ -784,7 +800,7 @@ pub fn test(name: &str, source: &str, context: TestContext, trigger: &TestTrigge
         }
     }
     worker::redact(&mut outcome, &secrets);
-    report.ok = outcome.error.is_none();
+    report.ok = outcome.error.is_none() && report.tests.iter().all(|test| test.passed);
     report.error = outcome.error;
     report.log = outcome.log;
     report.responses = outcome.responses;
@@ -796,7 +812,10 @@ pub fn test(name: &str, source: &str, context: TestContext, trigger: &TestTrigge
 
 /// Fires a simulated event at a loaded script. Returns what happened, the
 /// webhook response if any, and how many handlers ran.
-fn simulate(script: &Script, trigger: &TestTrigger) -> (Outcome, Option<WebhookResponse>, usize) {
+fn simulate(
+    script: &mut Script,
+    trigger: &TestTrigger,
+) -> (Outcome, Option<WebhookResponse>, usize) {
     let message = |text: &str, channel: &str, author: &str| MessageEvent {
         id: 1,
         channel_id: 1,
@@ -810,8 +829,8 @@ fn simulate(script: &Script, trigger: &TestTrigger) -> (Outcome, Option<WebhookR
     let mut outcome = Outcome::default();
     let mut called = 0_usize;
     let mut response = None;
-    let mut run_event = |event: &Event, outcome: &mut Outcome| {
-        for part in sandbox::dispatch(script, event) {
+    let mut run_event = |script: &mut Script, event: &Event, outcome: &mut Outcome| {
+        for part in script.dispatch(event) {
             called = called.saturating_add(1);
             outcome.absorb(part);
         }
@@ -823,6 +842,7 @@ fn simulate(script: &Script, trigger: &TestTrigger) -> (Outcome, Option<WebhookR
             channel,
             author,
         } => run_event(
+            script,
             &Event::Message(message(text, channel, author)),
             &mut outcome,
         ),
@@ -832,6 +852,7 @@ fn simulate(script: &Script, trigger: &TestTrigger) -> (Outcome, Option<WebhookR
             text,
             channel,
         } => run_event(
+            script,
             &Event::Reaction(ReactionEvent {
                 emoji: emoji.trim_matches(':').to_owned(),
                 added: *added,
@@ -842,6 +863,7 @@ fn simulate(script: &Script, trigger: &TestTrigger) -> (Outcome, Option<WebhookR
             &mut outcome,
         ),
         TestTrigger::MemberJoined { user } => run_event(
+            script,
             &Event::MemberJoined(MemberEvent {
                 user: user.clone(),
                 username: "test".to_owned(),
@@ -849,6 +871,7 @@ fn simulate(script: &Script, trigger: &TestTrigger) -> (Outcome, Option<WebhookR
             &mut outcome,
         ),
         TestTrigger::ChannelCreated { channel } => run_event(
+            script,
             &Event::ChannelCreated(ChannelEvent {
                 channel: channel.trim_start_matches('#').to_owned(),
                 channel_id: 2,
@@ -863,25 +886,24 @@ fn simulate(script: &Script, trigger: &TestTrigger) -> (Outcome, Option<WebhookR
             outcome.absorb(part);
         }
         TestTrigger::Timer => {
-            for timer in &script.timers {
+            for index in 0..script.timers.len() {
                 if outcome.error.is_some() {
                     break;
                 }
                 called = called.saturating_add(1);
-                outcome.absorb(sandbox::call(&script.lua, &timer.callback, ()));
+                outcome.absorb(script.fire(index));
             }
         }
         TestTrigger::Webhook { method, path, body } => {
-            if let Some(handler) = &script.webhook {
+            let request = WebhookRequest {
+                method: method.to_uppercase(),
+                path: path.clone(),
+                query: Vec::new(),
+                headers: vec![("content-type".to_owned(), "application/json".to_owned())],
+                body: body.clone(),
+            };
+            if let Some((part, answer)) = script.webhook(&request) {
                 called = 1;
-                let request = WebhookRequest {
-                    method: method.to_uppercase(),
-                    path: path.clone(),
-                    query: Vec::new(),
-                    headers: vec![("content-type".to_owned(), "application/json".to_owned())],
-                    body: body.clone(),
-                };
-                let (part, answer) = sandbox::call_webhook(&script.lua, handler, &request);
                 outcome.absorb(part);
                 response = answer;
             }
@@ -891,7 +913,7 @@ fn simulate(script: &Script, trigger: &TestTrigger) -> (Outcome, Option<WebhookR
 }
 
 /// Runs a typed command, such as `/deploy garden`, against `script`.
-fn simulate_command(script: &Script, text: &str, channel: &str) -> (Outcome, usize) {
+fn simulate_command(script: &mut Script, text: &str, channel: &str) -> (Outcome, usize) {
     let typed = if text.trim_start().starts_with('/') {
         text.to_owned()
     } else {
@@ -915,11 +937,22 @@ fn simulate_command(script: &Script, text: &str, channel: &str) -> (Outcome, usi
         channel_id: 1,
         thread_id: None,
     };
-    sandbox::run_command(script, &call)
+    script
+        .command(&call)
         .map_or_else(|| (Outcome::default(), 0), |outcome| (outcome, 1))
 }
 
-/// The script a new automation starts with.
+/// The script a new automation or library starts with.
+pub const fn example(language: Language, library: bool) -> &'static str {
+    match (language, library) {
+        (Language::Lua, false) => EXAMPLE,
+        (Language::Lua, true) => LIBRARY_EXAMPLE,
+        (Language::Morrow, false) => morrow::EXAMPLE,
+        (Language::Morrow, true) => morrow::LIBRARY_EXAMPLE,
+    }
+}
+
+/// The script a new Lua automation starts with.
 pub const EXAMPLE: &str = r#"-- Answers !ping in a thread.
 sideporch.on("message", { pattern = "^!ping" }, function(msg)
   sideporch.reply(msg, "pong")
@@ -938,7 +971,7 @@ sideporch.cron("0 9 * * mon-fri", function()
 end)
 "#;
 
-/// The script a new library starts with.
+/// The script a new Lua library starts with.
 pub const LIBRARY_EXAMPLE: &str = r#"-- Other automations use this library with require("name").
 local M = {}
 
@@ -973,7 +1006,7 @@ mod tests {
     fn context(data: HashMap<String, String>) -> TestContext {
         TestContext {
             data,
-            libraries: HashMap::new(),
+            libraries: Libraries::default(),
             secrets: BTreeMap::from([("TOKEN".to_owned(), "s3cret-value".to_owned())]),
             settings: Settings::default(),
             declared: BTreeMap::from([(
@@ -996,13 +1029,14 @@ mod tests {
         }
     }
 
-    /// The fenced Lua blocks in a page.
-    fn lua_blocks(text: &str) -> Vec<String> {
+    /// The fenced blocks in `language` in a page.
+    fn code_blocks(text: &str, language: Language) -> Vec<String> {
+        let opening = format!("```{}", language.key());
         let mut blocks = Vec::new();
         let mut current: Option<String> = None;
         for line in text.lines() {
             match (&mut current, line.trim()) {
-                (None, "```lua") => current = Some(String::new()),
+                (None, line) if line == opening => current = Some(String::new()),
                 (Some(block), "```") => {
                     blocks.push(std::mem::take(block));
                     current = None;
@@ -1017,9 +1051,10 @@ mod tests {
         blocks
     }
 
-    /// Every Lua example in the documentation passes the linter and loads.
-    /// A block starting with `-- library: name` is a library the page's
-    /// other blocks may `require`.
+    /// Every example in the documentation passes the linter and loads, and
+    /// passes its own tests. A block starting with `-- library: name` (in
+    /// Morrow `// library: name`) is a library the page's other blocks may
+    /// use.
     #[test]
     fn documentation_examples_lint_and_load() {
         let mut found = Vec::new();
@@ -1027,38 +1062,55 @@ mod tests {
             &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("website/content/docs"),
             &mut found,
         );
-        let mut checked = 0;
-        for page in found {
-            let text = std::fs::read_to_string(&page).expect("read a page");
-            let blocks = lua_blocks(&text);
-            let libraries: HashMap<String, String> = blocks
-                .iter()
-                .filter_map(|block| {
-                    let name = block.lines().next()?.strip_prefix("-- library: ")?;
-                    Some((name.trim().to_owned(), block.clone()))
-                })
-                .collect();
-            for block in blocks {
-                let problems = tooling::lint(&block);
-                assert!(
-                    problems.is_empty(),
-                    "{}: {problems:#?}\n{block}",
-                    page.display()
-                );
-                let mut context = context(HashMap::new());
-                context.libraries.clone_from(&libraries);
-                let report = test("Example", &block, context, &TestTrigger::Load);
-                assert!(report.ok, "{}: {report:#?}\n{block}", page.display());
-                checked += 1;
+        for (language, comment, least) in [(Language::Lua, "--", 20), (Language::Morrow, "//", 8)] {
+            let mut checked = 0;
+            for page in &found {
+                // Generated from the interface, which the compiler checks.
+                if page.ends_with("morrow-api.md") {
+                    continue;
+                }
+                let text = std::fs::read_to_string(page).expect("read a page");
+                let blocks = code_blocks(&text, language);
+                let mut libraries = Libraries::default();
+                for block in &blocks {
+                    if let Some(name) = block
+                        .lines()
+                        .next()
+                        .and_then(|line| line.strip_prefix(comment)?.strip_prefix(" library: "))
+                    {
+                        libraries.insert(language, name.trim().to_owned(), block.clone());
+                    }
+                }
+                for block in blocks {
+                    let problems = tooling::lint(language, &block, &libraries);
+                    assert!(
+                        problems.is_empty(),
+                        "{}: {problems:#?}\n{block}",
+                        page.display()
+                    );
+                    if language == Language::Morrow {
+                        let formatted = tooling::format(language, &block);
+                        assert_eq!(formatted.ok().as_deref(), Some(block.as_str()));
+                    }
+                    let mut context = context(HashMap::new());
+                    context.libraries.clone_from(&libraries);
+                    let report = test("Example", language, &block, context, &TestTrigger::Load);
+                    assert!(report.ok, "{}: {report:#?}\n{block}", page.display());
+                    checked += 1;
+                }
             }
+            assert!(
+                checked >= least,
+                "only {checked} {language:?} examples found"
+            );
         }
-        assert!(checked >= 20, "only {checked} examples found");
     }
 
     #[test]
     fn dry_runs_answer_with_the_automations_settings() {
         let report = test(
             "Settings",
+            Language::Lua,
             r#"print(sideporch.setting("room"))"#,
             context(HashMap::new()),
             &TestTrigger::Load,
@@ -1077,6 +1129,7 @@ mod tests {
 end)"##;
         let report = test(
             "Echo",
+            Language::Lua,
             source,
             context(HashMap::from([("n".to_owned(), "4".to_owned())])),
             &TestTrigger::Message {
@@ -1097,6 +1150,7 @@ end)"##;
     fn dry_runs_report_errors_and_hide_secrets() {
         let report = test(
             "Broken",
+            Language::Lua,
             "sideporch.on_reaction(function(e) error('nope: ' .. e.emoji .. ' ' .. sideporch.secret('TOKEN')) end)",
             context(HashMap::new()),
             &TestTrigger::Reaction {
@@ -1118,6 +1172,7 @@ end)"##;
     fn dry_runs_commands() {
         let report = test(
             "Example",
+            Language::Lua,
             EXAMPLE,
             context(HashMap::new()),
             &TestTrigger::Command {
@@ -1133,11 +1188,14 @@ end)"##;
 
     #[test]
     fn checks_library_names() {
-        assert!(valid_library_name("github") && valid_library_name("home_assistant2"));
         assert!(
-            !valid_library_name("GitHub")
-                && !valid_library_name("my-lib")
-                && !valid_library_name("2x")
+            valid_library_name(Language::Lua, "github")
+                && valid_library_name(Language::Lua, "home_assistant2")
+        );
+        assert!(
+            !valid_library_name(Language::Lua, "GitHub")
+                && !valid_library_name(Language::Lua, "my-lib")
+                && !valid_library_name(Language::Lua, "2x")
         );
     }
 }

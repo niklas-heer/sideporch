@@ -431,7 +431,7 @@ async fn agents_connect_over_mcp() {
         .map(|tool| tool["name"].as_str().unwrap())
         .collect();
     for expected in [
-        "lint_lua",
+        "lint_script",
         "test_automation",
         "save_automation",
         "list_runs",
@@ -812,7 +812,7 @@ async fn automations_travel_between_servers_as_bundles() {
             "isn't a Sideporch automation file",
         ),
         (
-            r#"{"format":"sideporch-automations","version":2,"items":[]}"#,
+            r#"{"format":"sideporch-automations","version":3,"items":[]}"#,
             "newer Sideporch",
         ),
     ] {
@@ -925,4 +925,318 @@ async fn agents_export_and_import_automations_over_mcp() {
         versions.to_string().contains("MCP: Test agent"),
         "{versions}"
     );
+}
+
+const MORROW: &str = r#"/// Counts the kudos people give.
+import sideporch
+
+import praise
+
+pub fn on_message(message: sideporch.Message) {
+    if message.text.starts_with("!kudos") {
+        let count = sideporch.get("count").and_then(|text| text.parse_int()).unwrap_or(0) + 1
+        sideporch.set("count", count.to_string())
+        sideporch.reply(message, praise.line(message.author, count))
+    }
+}
+
+pub pure fn commands() -> List<sideporch.Command> {
+    [sideporch.Command(name: "kudos", description: "How many so far")]
+}
+
+pub fn on_command(call: sideporch.CommandCall) {
+    sideporch.respond(sideporch.get("count").unwrap_or("none"))
+}
+
+pub fn on_webhook(request: sideporch.Request) -> sideporch.Response {
+    sideporch.post("general", "From outside: " + request.body)
+    sideporch.Response(status: 201, body: "thanks")
+}
+"#;
+const PRAISE: &str = "/// What to say about kudos.\npub fn line(from: String, count: Int) -> String {\n    f\"{from} gave kudos number {count}\"\n}\n\ntest \"counts\" {\n    assert_eq(line(\"Ada\", 2), \"Ada gave kudos number 2\")\n}\n";
+
+async fn save_morrow(admin: &Browser, kind: &str, name: &str, source: &str) -> String {
+    let response = admin
+        .post(
+            "/automations",
+            &[
+                ("name", name),
+                ("source", source),
+                ("kind", kind),
+                ("language", "morrow"),
+                ("enabled", "on"),
+            ],
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    location(&response)
+}
+
+#[tokio::test]
+async fn morrow_automations_run_beside_lua_ones() {
+    let server = start().await;
+    let admin = admin(&server).await;
+    let general = home_channel(&admin).await;
+    // The new page offers both languages and starts with Lua.
+    let new = admin.page("/automations/new").await;
+    assert!(new.contains("data-language=\"lua\"") && new.contains("language=morrow"));
+    let new = admin.page("/automations/new?language=morrow").await;
+    assert!(new.contains("data-language=\"morrow\"") && new.contains("import sideporch"));
+
+    save_morrow(&admin, "library", "praise", PRAISE).await;
+    let path = save_morrow(&admin, "automation", "Kudos", MORROW).await;
+    save(
+        &admin,
+        "Echo",
+        "sideporch.on_message(function(msg) if msg.text == '!kudos' then sideporch.reply(msg, 'Lua heard it too') end end)",
+    )
+    .await;
+
+    admin.send(general, "!kudos", None).await;
+    let sent = common::last_message_id(&admin.page(&format!("/c/{general}")).await);
+    let thread = format!("/c/{general}/t/{sent}");
+    admin.wait_for(&thread, "gave kudos number 1").await;
+    admin.wait_for(&thread, "Lua heard it too").await;
+
+    // The page says what the script listens to and what it may do.
+    let editor = admin.page(&path).await;
+    assert!(editor.contains("data-language=\"morrow\""));
+    assert!(editor.contains("post messages") && editor.contains("keep data"));
+    let url = between(&editor, "curl -X POST ", " ").to_owned();
+    let answer = reqwest::Client::new()
+        .post(url)
+        .body("hello porch")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(answer.status(), StatusCode::CREATED);
+    assert_eq!(answer.text().await.unwrap(), "thanks");
+    admin
+        .wait_for(&format!("/c/{general}"), "From outside: hello porch")
+        .await;
+
+    // Saving again keeps the language, whatever the form says.
+    let id = path.trim_start_matches("/automations/");
+    admin
+        .post(
+            &format!("/automations/{id}"),
+            &[
+                ("name", "Kudos"),
+                ("source", MORROW),
+                ("language", "lua"),
+                ("enabled", "on"),
+            ],
+        )
+        .await;
+    assert!(admin.page(&path).await.contains("data-language=\"morrow\""));
+}
+
+#[tokio::test]
+async fn the_editor_checks_morrow_scripts() {
+    let server = start().await;
+    let admin = admin(&server).await;
+    save_morrow(&admin, "library", "praise", PRAISE).await;
+
+    let source =
+        "import sideporch\npub fn on_message(m: sideporch.Message) {\n    sideporch.log(m.txet)\n}";
+    let lint = json_ok(
+        &admin,
+        "/automations/lint",
+        &json!({ "source": source, "language": "morrow" }),
+    )
+    .await;
+    let found = &lint["diagnostics"][0];
+    assert_eq!(
+        (&found["line"], &found["severity"]),
+        (&json!(3), &json!("error"))
+    );
+    assert_eq!(found["fix"]["edits"][0]["text"], "text", "{lint}");
+    let clean = json_ok(
+        &admin,
+        "/automations/lint",
+        &json!({ "source": MORROW, "language": "morrow" }),
+    )
+    .await;
+    assert_eq!(clean["diagnostics"], json!([]), "{clean}");
+
+    let formatted = json_ok(
+        &admin,
+        "/automations/format",
+        &json!({ "source": "pub fn a( )->Int{1}", "language": "morrow" }),
+    )
+    .await;
+    assert_eq!(
+        formatted["source"], "pub fn a() -> Int { 1 }\n",
+        "{formatted}"
+    );
+
+    let report = json_ok(
+        &admin,
+        "/automations/test",
+        &json!({
+            "source": MORROW,
+            "language": "morrow",
+            "trigger": { "kind": "message", "text": "!kudos", "channel": "general" }
+        }),
+    )
+    .await;
+    assert_eq!(report["ok"], true, "{report}");
+    assert!(
+        report["log"][0]
+            .as_str()
+            .unwrap()
+            .contains("gave kudos number 1")
+    );
+    assert_eq!(
+        report["triggers"]["permissions"],
+        json!(["post", "store"]),
+        "{report}"
+    );
+
+    // A failing test of the script's own fails the run.
+    let failing = PRAISE.replace("number 2\"", "number 3\"");
+    let report = json_ok(
+        &admin,
+        "/automations/test",
+        &json!({ "source": failing, "language": "morrow", "trigger": { "kind": "load" } }),
+    )
+    .await;
+    assert_eq!(report["ok"], false, "{report}");
+    assert_eq!(report["tests"][0]["passed"], false);
+}
+
+#[tokio::test]
+async fn morrow_automations_travel_with_their_language() {
+    let server = start().await;
+    let admin = admin(&server).await;
+    save_morrow(&admin, "library", "praise", PRAISE).await;
+    let path = save_morrow(&admin, "automation", "Kudos", MORROW).await;
+    let id = path.trim_start_matches("/automations/");
+    let text = admin
+        .get(&format!("/automations/export?id={id}"))
+        .await
+        .text()
+        .await
+        .unwrap();
+    let bundle: Value = serde_json::from_str(&text).unwrap();
+    // Older servers would run the scripts as Lua, so they must refuse.
+    assert_eq!(bundle["version"], 2);
+    assert_eq!(bundle["items"][0]["language"], "morrow");
+    assert_eq!(bundle["items"][1]["requires"], json!(["praise"]));
+
+    let other = start().await;
+    let theirs = common::admin(&other).await;
+    save(&theirs, "Kudos", "print(\"a Lua one\")").await;
+    let preview = preview_import(&theirs, &text).await.text().await.unwrap();
+    let kudos = between(&preview, ">Kudos<", "</li>");
+    assert!(kudos.contains("post messages"), "{kudos}");
+    // A Lua automation of the same name can't become a Morrow one.
+    assert!(!kudos.contains("value=\"replace\""), "{kudos}");
+    let done = theirs
+        .post(
+            "/automations/import/confirm",
+            &[
+                ("bundle", &text),
+                ("action_0", "import"),
+                ("action_1", "copy"),
+            ],
+        )
+        .await;
+    let list = theirs.page(&location(&done)).await;
+    assert!(list.contains("Imported 2"), "{list}");
+    assert!(listed(&list, "Kudos (imported)").contains("Morrow"));
+}
+
+#[tokio::test]
+async fn agents_write_morrow_over_mcp() {
+    let server = start().await;
+    let admin = admin(&server).await;
+    let base = &server.base;
+    let token = mcp_token(&admin).await;
+    let reference = call(
+        base,
+        &token,
+        "get_api_reference",
+        json!({ "language": "morrow" }),
+    )
+    .await;
+    let reference = reference["content"][0]["text"].as_str().unwrap();
+    assert!(reference.contains("pub record Message") && reference.contains("on_message"));
+
+    let refused = call(
+        base,
+        &token,
+        "save_automation",
+        json!({ "name": "Broken", "language": "morrow", "source": "pub fn a() -> Int { \"\" }" }),
+    )
+    .await;
+    assert_eq!(refused["isError"], true, "{refused}");
+    let saved = call(
+        base,
+        &token,
+        "save_automation",
+        json!({ "name": "praise", "kind": "library", "language": "morrow", "source": PRAISE }),
+    )
+    .await;
+    let id = saved["structuredContent"]["id"].as_i64().unwrap();
+    assert_eq!(saved["structuredContent"]["language"], "morrow", "{saved}");
+    // Leaving the language out keeps it; naming another is refused.
+    let kept = call(
+        base,
+        &token,
+        "save_automation",
+        json!({ "id": id, "name": "praise", "kind": "library", "source": PRAISE }),
+    )
+    .await;
+    assert_eq!(kept["structuredContent"]["language"], "morrow", "{kept}");
+    let refused = call(
+        base,
+        &token,
+        "save_automation",
+        json!({ "id": id, "name": "praise", "language": "lua", "source": "return {}" }),
+    )
+    .await;
+    assert_eq!(refused["isError"], true, "{refused}");
+    // The tools' names from before Morrow still work.
+    let lint = call(base, &token, "lint_lua", json!({ "source": "x = " })).await;
+    assert!(
+        lint["structuredContent"]["diagnostics"][0].is_object(),
+        "{lint}"
+    );
+}
+
+#[tokio::test]
+async fn ai_writes_morrow_when_asked() {
+    let server = start().await;
+    let admin = admin(&server).await;
+    let (ai, seen) = fake_ai(vec![
+        "```morrow\nimport sideporch\npub fn on_message(m: sideporch.Message) { sideporch.log(m.txet) }\n```",
+        "Fixed.\n```morrow\nimport sideporch\n\npub fn on_message(m: sideporch.Message) {\n    sideporch.log(m.text)\n}\n```\nIt logs.",
+    ])
+    .await;
+    admin
+        .post(
+            "/settings/ai",
+            &[
+                ("protocol", "openai"),
+                ("base_url", &format!("{ai}/v1")),
+                ("model", "local-coder"),
+                ("api_key", "sk-test-1234"),
+            ],
+        )
+        .await;
+    let answer = json_ok(
+        &admin,
+        "/automations/ai",
+        &json!({ "prompt": "log messages", "language": "morrow" }),
+    )
+    .await;
+    assert!(
+        answer["source"].as_str().unwrap().contains("m.text"),
+        "{answer}"
+    );
+    let seen = seen.lock().unwrap().clone();
+    assert_eq!(seen.len(), 2);
+    assert!(seen[0].1.to_string().contains("pub record Message"));
+    assert!(seen[1].1.to_string().contains("txet"));
 }

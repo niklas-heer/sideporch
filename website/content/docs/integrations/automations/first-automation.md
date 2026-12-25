@@ -4,11 +4,11 @@ description = "From an empty editor to a script that answers in your chat, step 
 weight = 1
 +++
 
-This walks through a small automation: it answers `!ping` in any channel, and gives everyone a `/roll` command. You need to be an admin.
+This walks through a small automation: it answers `!ping` in any channel, and gives everyone a `/roll` command. You need to be an admin. The script is in Lua; there is a [Morrow version](@/docs/integrations/automations/morrow.md) of the same start.
 
 ## 1. Open the editor
 
-Open the account menu at the bottom of the sidebar and choose **Automations**, then **New automation**. The editor opens with an example script; select it all and delete it.
+Open the account menu at the bottom of the sidebar and choose **Automations**, then **New automation**. Leave the language on **Lua**. The editor opens with an example script; select it all and delete it.
 
 Give the automation a **name**, such as `Porch butler`. Its messages and reactions appear under this name.
 

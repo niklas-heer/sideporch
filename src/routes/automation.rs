@@ -17,7 +17,7 @@ use super::{base_url, shell_data};
 use crate::{
     AppState, ai,
     auth::CurrentUser,
-    automations::{self, TestTrigger, WebhookRequest, settings, tooling},
+    automations::{self, Language, Libraries, TestTrigger, WebhookRequest, settings, tooling},
     error::{AppError, AppResult},
     now_ms,
     store::{self, AutomationEdit},
@@ -130,6 +130,8 @@ async fn render_editor(
 #[derive(Deserialize)]
 struct NewQuery {
     kind: Option<String>,
+    #[serde(default)]
+    language: Language,
 }
 
 async fn new(
@@ -141,11 +143,8 @@ async fn new(
     let ai_ready = ai_ready(&state).await?;
     let library = query.kind.as_deref() == Some(automations::KIND_LIBRARY);
     let editor = views::automations::Editor {
-        source: if library {
-            automations::LIBRARY_EXAMPLE
-        } else {
-            automations::EXAMPLE
-        },
+        source: automations::example(query.language, library),
+        language: query.language,
         enabled: !library,
         library,
         ai_ready,
@@ -161,20 +160,38 @@ async fn edit(
     headers: HeaderMap,
 ) -> AppResult<Markup> {
     require_admin(&user)?;
-    let (automation, runs, versions, ai_ready, saved) = state
+    let (automation, runs, versions, ai_ready, saved, libraries) = state
         .db
         .call(move |conn| {
             let automation = store::automation(conn, automation_id)?.ok_or(AppError::NotFound)?;
+            // Only Morrow can tell what a script may do, and needs the
+            // libraries for that.
+            let libraries = match automation.language {
+                Language::Lua => Libraries::default(),
+                Language::Morrow => Libraries::from_automations(&store::automations(conn)?),
+            };
             Ok((
                 automation,
                 store::automation_runs(conn, automation_id, SHOWN_RUNS)?,
                 store::automation_versions(conn, automation_id)?,
                 ai::configured(conn)?,
                 store::automation_setting_values(conn, automation_id)?,
+                libraries,
             ))
         })
         .await?;
     let triggers = state.automations.triggers().remove(&automation_id);
+    let permissions = match automation.language {
+        Language::Lua => None,
+        Language::Morrow => {
+            let (source, libraries) = (automation.source.clone(), libraries);
+            tokio::task::spawn_blocking(move || {
+                automations::morrow::check::permissions(&source, &libraries)
+            })
+            .await
+            .map_err(AppError::internal)?
+        }
+    };
     let hook_url = format!(
         "{}/hooks/automations/{}",
         base_url(&state, &headers),
@@ -192,7 +209,9 @@ async fn edit(
         versions: &versions,
         ai_ready,
         library: automation.kind == automations::KIND_LIBRARY,
+        language: automation.language,
         triggers: triggers.as_ref(),
+        permissions: permissions.as_deref(),
         settings: Some(views::automations::SettingsView {
             declared: &automation.settings,
             saved: &saved,
@@ -208,6 +227,9 @@ struct AutomationForm {
     enabled: Option<String>,
     /// Only read when creating.
     kind: Option<String>,
+    /// Only read when creating.
+    #[serde(default)]
+    language: Language,
 }
 
 /// A change to an automation, from the editor, a restore, or MCP.
@@ -219,6 +241,8 @@ pub struct Change {
     pub enabled: Option<bool>,
     /// Only used when creating.
     pub kind: String,
+    /// Only used when creating; an automation keeps its language.
+    pub language: Language,
     pub user_id: i64,
     pub saved_with: String,
 }
@@ -246,20 +270,22 @@ async fn save_change(state: &AppState, change: Change) -> AppResult<Result<i64, 
     state
         .db
         .call(move |conn| {
-            let (kind, enabled, declared) = match change.id {
+            let (kind, language, enabled, declared) = match change.id {
                 Some(id) => {
                     let current = store::automation(conn, id)?.ok_or(AppError::NotFound)?;
                     (
                         current.kind,
+                        current.language,
                         change.enabled.unwrap_or(current.enabled),
                         current.settings,
                     )
                 }
                 None if change.kind == automations::KIND_LIBRARY => {
-                    (change.kind, false, Vec::new())
+                    (change.kind, change.language, false, Vec::new())
                 }
                 None => (
                     automations::KIND_AUTOMATION.to_owned(),
+                    change.language,
                     change.enabled.unwrap_or(false),
                     Vec::new(),
                 ),
@@ -277,9 +303,9 @@ async fn save_change(state: &AppState, change: Change) -> AppResult<Result<i64, 
                 )));
             }
             if kind == automations::KIND_LIBRARY {
-                if !automations::valid_library_name(&name) {
+                if !automations::valid_library_name(language, &name) {
                     return Ok(Err(
-                        "Name libraries like Lua modules: lowercase letters, digits and underscores, starting with a letter, such as github_api.".to_owned(),
+                        "Name libraries with lowercase letters, digits and underscores, starting with a letter, such as github_api. A Morrow library can't be called sideporch, script or std.".to_owned(),
                     ));
                 }
                 if store::library_name_taken(conn, &name, change.id)? {
@@ -297,6 +323,7 @@ async fn save_change(state: &AppState, change: Change) -> AppResult<Result<i64, 
                     user_id: change.user_id,
                     saved_with: &change.saved_with,
                     kind: &kind,
+                    language,
                 },
                 now,
             )?))
@@ -322,26 +349,35 @@ async fn save(
             .kind
             .clone()
             .unwrap_or_else(|| automations::KIND_AUTOMATION.to_owned()),
+        language: form.language,
         user_id: user.id,
         saved_with: "editor".to_owned(),
     };
     match apply_change(state, change).await? {
         Ok(saved) => Ok(Redirect::to(&format!("/automations/{saved}")).into_response()),
         Err(error) => {
-            let library = match id {
-                Some(id) => state
-                    .db
-                    .call(move |conn| store::automation(conn, id))
-                    .await?
-                    .is_some_and(|automation| automation.kind == automations::KIND_LIBRARY),
-                None => library,
+            let current = match id {
+                Some(id) => {
+                    state
+                        .db
+                        .call(move |conn| store::automation(conn, id))
+                        .await?
+                }
+                None => None,
             };
+            let (library, language) = current.map_or((library, form.language), |automation| {
+                (
+                    automation.kind == automations::KIND_LIBRARY,
+                    automation.language,
+                )
+            });
             let editor = views::automations::Editor {
                 id,
                 name: &form.name,
                 source: &form.source,
                 enabled,
                 library,
+                language,
                 form_error: Some(&error),
                 ai_ready: ai_ready(state).await?,
                 ..views::automations::Editor::default()
@@ -479,6 +515,7 @@ pub async fn restore_version(
             source: version.source,
             enabled: None,
             kind: automation.kind,
+            language: automation.language,
             user_id,
             saved_with: saved_with.to_owned(),
         },
@@ -519,6 +556,8 @@ async fn new_hook_token(
 #[derive(Deserialize)]
 struct SourceInput {
     source: String,
+    #[serde(default)]
+    language: Language,
 }
 
 fn check_size(source: &str) -> AppResult<()> {
@@ -533,13 +572,37 @@ struct LintOutput {
     diagnostics: Vec<tooling::Diagnostic>,
 }
 
-async fn lint(user: CurrentUser, Json(input): Json<SourceInput>) -> AppResult<Json<LintOutput>> {
+async fn lint(
+    user: CurrentUser,
+    State(state): State<AppState>,
+    Json(input): Json<SourceInput>,
+) -> AppResult<Json<LintOutput>> {
     require_admin(&user)?;
     check_size(&input.source)?;
-    let diagnostics = tokio::task::spawn_blocking(move || tooling::lint(&input.source))
+    Ok(Json(LintOutput {
+        diagnostics: run_lint(&state, input.language, input.source).await?,
+    }))
+}
+
+/// Lints `source` with the libraries it may import. Lua is linted by
+/// itself, so its libraries aren't read.
+pub async fn run_lint(
+    state: &AppState,
+    language: Language,
+    source: String,
+) -> AppResult<Vec<tooling::Diagnostic>> {
+    let libraries = match language {
+        Language::Lua => Libraries::default(),
+        Language::Morrow => {
+            state
+                .db
+                .call(|conn| Ok(Libraries::from_automations(&store::automations(conn)?)))
+                .await?
+        }
+    };
+    tokio::task::spawn_blocking(move || tooling::lint(language, &source, &libraries))
         .await
-        .map_err(AppError::internal)?;
-    Ok(Json(LintOutput { diagnostics }))
+        .map_err(AppError::internal)
 }
 
 #[derive(Serialize)]
@@ -554,9 +617,10 @@ async fn format(
 ) -> AppResult<Json<FormatOutput>> {
     require_admin(&user)?;
     check_size(&input.source)?;
-    let result = tokio::task::spawn_blocking(move || tooling::format(&input.source))
-        .await
-        .map_err(AppError::internal)?;
+    let result =
+        tokio::task::spawn_blocking(move || tooling::format(input.language, &input.source))
+            .await
+            .map_err(AppError::internal)?;
     Ok(Json(match result {
         Ok(source) => FormatOutput {
             source: Some(source),
@@ -572,6 +636,8 @@ async fn format(
 #[derive(Deserialize)]
 struct TestInput {
     source: String,
+    #[serde(default)]
+    language: Language,
     #[serde(default)]
     name: String,
     /// Uses this automation's saved data, without changing it.
@@ -598,7 +664,7 @@ async fn test(
             &state,
             input.automation_id,
             input.name,
-            input.source,
+            (input.language, input.source),
             input.trigger,
             input.http,
         )
@@ -612,7 +678,7 @@ pub async fn run_test(
     state: &AppState,
     automation_id: Option<i64>,
     name: String,
-    source: String,
+    (language, source): (Language, String),
     trigger: TestTrigger,
     http: bool,
 ) -> AppResult<automations::TestReport> {
@@ -626,9 +692,11 @@ pub async fn run_test(
     } else {
         name
     };
-    tokio::task::spawn_blocking(move || automations::test(&name, &source, context, &trigger))
-        .await
-        .map_err(AppError::internal)
+    tokio::task::spawn_blocking(move || {
+        automations::test(&name, language, &source, context, &trigger)
+    })
+    .await
+    .map_err(AppError::internal)
 }
 
 async fn ai_ready(state: &AppState) -> AppResult<bool> {
@@ -638,6 +706,8 @@ async fn ai_ready(state: &AppState) -> AppResult<bool> {
 #[derive(Deserialize)]
 struct AiInput {
     prompt: String,
+    #[serde(default)]
+    language: Language,
     #[serde(default)]
     source: String,
     #[serde(default)]
@@ -674,15 +744,14 @@ async fn write_with_ai(
         .await?;
     let provider =
         provider.ok_or_else(|| AppError::bad_request("No AI provider is connected yet."))?;
-    let libraries = automations
-        .into_iter()
-        .filter(|automation| {
-            automation.kind == automations::KIND_LIBRARY && Some(automation.id) != editing
-        })
-        .map(|library| (library.name, library.source))
-        .collect();
+    let libraries = Libraries::from_automations(
+        automations
+            .iter()
+            .filter(|automation| Some(automation.id) != editing),
+    );
     let request = ai::ScriptRequest {
         prompt: prompt.to_owned(),
+        language: input.language,
         name: input.name,
         source: input.source,
         channels,

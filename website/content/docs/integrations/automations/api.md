@@ -1,7 +1,7 @@
 +++
-title = "API reference"
-description = "Every sideporch function automations can call, and the tables their handlers receive."
-weight = 9
+title = "Lua reference"
+description = "Every sideporch function Lua automations can call, and the tables their handlers receive."
+weight = 11
 aliases = ["/docs/integrations/automation-api/"]
 
 [extra]
@@ -10,6 +10,8 @@ edit_path = "src/automations/api.rs"
 
 <!-- Generated from src/automations/api.rs. Change the API there, then run
      SIDEPORCH_BLESS=1 cargo test website_page_is_current -->
+
+For automations in Morrow, see the [Morrow reference](@/docs/integrations/automations/morrow-api.md).
 
 {% raw %}
 Each handler call may run 2,000,000 Lua instructions, post 20 messages or reactions and make 10 HTTP requests; each script may use 16 MB of memory. Scripts have Lua 5.4's `string`, `table`, `math`, `utf8` and `coroutine` libraries, the base functions and `require` for libraries, but no file or process access; the network is reachable only through `sideporch.http`. Messages are GitHub-flavored Markdown. `print(...)` writes to the automation's run log.

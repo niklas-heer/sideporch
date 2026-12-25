@@ -1,0 +1,37 @@
+/// Answers !ping, counts how often people ask, and says good morning.
+import sideporch
+
+/// Runs for every new message in a public channel.
+pub fn on_message(message: sideporch.Message) {
+    if message.text.starts_with("!ping") {
+        sideporch.reply(message, "pong")
+    }
+}
+
+/// The slash commands this automation answers.
+pub pure fn commands() -> List<sideporch.Command> {
+    [sideporch.Command(name: "count", description: "Count how often you asked")]
+}
+
+pub fn on_command(call: sideporch.CommandCall) {
+    let saved = sideporch.get("count").and_then(|text| text.parse_int())
+    let count = saved.unwrap_or(0) + 1
+    sideporch.set("count", count.to_string())
+    sideporch.respond(f"I've been asked {count} times.")
+}
+
+/// Weekdays at 9:00.
+pub pure fn schedules() -> List<sideporch.Schedule> {
+    [sideporch.Schedule(name: "morning", when: sideporch.When::Cron("0 9 * * mon-fri"))]
+}
+
+pub fn on_schedule(name: String) {
+    sideporch.post("general", "Good morning, porch! :sunny:")
+}
+
+test "counts from what is saved" {
+    mock sideporch.get = |key| Some("4")
+    mock sideporch.set = |key, value| assert_eq(value, "5")
+    mock sideporch.respond = |text| assert_eq(text, "I've been asked 5 times.")
+    on_command(sideporch.CommandCall(name: "count"))
+}

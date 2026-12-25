@@ -261,7 +261,7 @@ async fn fetch_index(settings: &Settings, url: &str) -> Result<Vec<Entry>, Strin
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::automations::{bundle, tooling};
+    use crate::automations::{Libraries, bundle, tooling};
 
     const INDEX: &str = r#"{"format":"sideporch-catalogue","version":1,"entries":[
         {"name":"Weather","description":"Posts the forecast","author":"Ann","license":"MIT",
@@ -349,8 +349,12 @@ mod tests {
                 "{name} is unsigned until the maintainer signs it"
             );
             let bundle = bundle::parse(&text).unwrap();
+            let mut libraries = Libraries::default();
+            for item in bundle.items.iter().filter(|item| item.is_library()) {
+                libraries.insert(item.language, item.name.clone(), item.source.clone());
+            }
             for item in bundle.items {
-                let errors = tooling::lint(&item.source)
+                let errors = tooling::lint(item.language, &item.source, &libraries)
                     .into_iter()
                     .filter(|problem| problem.severity == tooling::Severity::Error)
                     .count();

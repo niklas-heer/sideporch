@@ -1,6 +1,7 @@
 //! Linting and formatting for automation scripts.
 //!
-//! Syntax errors come from `full_moon`, a Lua parser in Rust. Lints come from
+//! Morrow's compiler does both jobs itself, see [`super::morrow::check`].
+//! For Lua, syntax errors come from `full_moon`, a Lua parser in Rust. Lints come from
 //! [selene](https://github.com/Kampfkarren/selene) with a standard library
 //! that matches the sandbox: Lua 5.4's safe libraries plus the `sideporch`
 //! table from [`super::api`]. Formatting uses
@@ -15,7 +16,11 @@ use selene_lib::{
 };
 use serde::Serialize;
 
-use super::api;
+use super::{
+    api,
+    engine::{Language, Libraries},
+    morrow,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -37,6 +42,24 @@ pub struct Diagnostic {
     pub end_column: usize,
     pub start: usize,
     pub end: usize,
+    /// A change that would solve it, if the language offers one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fix: Option<Fix>,
+}
+
+/// A change that solves a problem, for a button in the editor.
+#[derive(Debug, Clone, Serialize)]
+pub struct Fix {
+    pub title: String,
+    pub edits: Vec<Edit>,
+}
+
+/// Text to put in place of what lies between two UTF-16 offsets.
+#[derive(Debug, Clone, Serialize)]
+pub struct Edit {
+    pub start: usize,
+    pub end: usize,
+    pub text: String,
 }
 
 impl std::fmt::Display for Diagnostic {
@@ -54,8 +77,8 @@ impl std::fmt::Display for Diagnostic {
 }
 
 /// Maps byte offsets in a source to lines, columns and UTF-16 offsets.
-struct Positions<'a> {
-    source: &'a str,
+pub struct Positions<'a> {
+    pub source: &'a str,
 }
 
 impl Positions<'_> {
@@ -80,7 +103,17 @@ impl Positions<'_> {
         (line, column, utf16)
     }
 
-    fn diagnostic(
+    /// The line of byte offset `at`.
+    pub fn line(&self, at: usize) -> usize {
+        self.locate(at).0
+    }
+
+    /// The UTF-16 offset of byte offset `at`.
+    pub fn utf16(&self, at: usize) -> usize {
+        self.locate(at).2
+    }
+
+    pub fn diagnostic(
         &self,
         severity: Severity,
         code: &str,
@@ -99,6 +132,7 @@ impl Positions<'_> {
             end_column,
             start,
             end: end.max(start),
+            fix: None,
         }
     }
 }
@@ -164,8 +198,25 @@ fn parse(source: &str) -> Result<full_moon::ast::Ast, Vec<Diagnostic>> {
         })
 }
 
+/// What is wrong with a script, in source order. Morrow scripts are checked
+/// together with the libraries they import.
+pub fn lint(language: Language, source: &str, libraries: &Libraries) -> Vec<Diagnostic> {
+    match language {
+        Language::Lua => lint_lua(source),
+        Language::Morrow => morrow::check::lint(source, libraries),
+    }
+}
+
+/// The script in its language's standard layout, or its syntax errors.
+pub fn format(language: Language, source: &str) -> Result<String, Vec<Diagnostic>> {
+    match language {
+        Language::Lua => format_lua(source),
+        Language::Morrow => morrow::check::format(source),
+    }
+}
+
 /// Syntax errors, or else lint findings, in source order.
-pub fn lint(source: &str) -> Vec<Diagnostic> {
+pub fn lint_lua(source: &str) -> Vec<Diagnostic> {
     let ast = match parse(source) {
         Ok(ast) => ast,
         Err(errors) => return errors,
@@ -218,7 +269,7 @@ fn sandbox_message(code: &str, message: &str) -> Option<String> {
 
 /// The script in `StyLua`'s style with two-space indentation, or its syntax
 /// errors.
-pub fn format(source: &str) -> Result<String, Vec<Diagnostic>> {
+pub fn format_lua(source: &str) -> Result<String, Vec<Diagnostic>> {
     parse(source)?;
     let config = stylua_lib::Config {
         syntax: stylua_lib::LuaVersion::Lua54,
@@ -239,6 +290,7 @@ pub fn format(source: &str) -> Result<String, Vec<Diagnostic>> {
                 end_column: 1,
                 start: 0,
                 end: 0,
+                fix: None,
             }]
         },
     )
@@ -256,7 +308,7 @@ mod tests {
     use super::*;
 
     fn codes(source: &str) -> Vec<String> {
-        lint(source)
+        lint_lua(source)
             .into_iter()
             .map(|diagnostic| diagnostic.code)
             .collect()
@@ -265,15 +317,15 @@ mod tests {
     #[test]
     fn the_example_is_clean() {
         assert!(
-            lint(super::super::EXAMPLE).is_empty(),
+            lint_lua(super::super::EXAMPLE).is_empty(),
             "{:?}",
-            lint(super::super::EXAMPLE)
+            lint_lua(super::super::EXAMPLE)
         );
     }
 
     #[test]
     fn reports_syntax_errors_with_positions() {
-        let found = lint("local x = 1\nif x then\n  print(x)\n");
+        let found = lint_lua("local x = 1\nif x then\n  print(x)\n");
         assert_eq!(found.len(), 1, "{found:?}");
         let error = found.first().unwrap();
         assert_eq!(error.code, "syntax");
@@ -284,7 +336,7 @@ mod tests {
     #[test]
     fn knows_the_sandbox() {
         assert_eq!(codes("os.execute('rm -rf /')"), ["undefined_variable"]);
-        let message = lint("print(io.open('x'))").remove(0).message;
+        let message = lint_lua("print(io.open('x'))").remove(0).message;
         assert!(message.contains("sandbox"), "{message}");
         assert!(codes("print(string.format('%d', 1), table.concat({}), utf8.char(65))").is_empty());
         assert!(codes("warn('careful')").is_empty());
@@ -314,7 +366,7 @@ mod tests {
 
     #[test]
     fn counts_columns_in_utf16() {
-        let found = lint("print(\"😀\") nope()");
+        let found = lint_lua("print(\"😀\") nope()");
         let error = found.first().unwrap();
         assert_eq!(error.code, "undefined_variable");
         // The emoji is one character but two UTF-16 units.
@@ -324,11 +376,11 @@ mod tests {
 
     #[test]
     fn formats_with_two_spaces() {
-        let formatted = format("sideporch.on_message(function(msg) if msg.text=='!ping' then sideporch.reply(msg,'pong') end end)").unwrap();
+        let formatted = format_lua("sideporch.on_message(function(msg) if msg.text=='!ping' then sideporch.reply(msg,'pong') end end)").unwrap();
         assert_eq!(
             formatted,
             "sideporch.on_message(function(msg)\n  if msg.text == \"!ping\" then\n    sideporch.reply(msg, \"pong\")\n  end\nend)\n"
         );
-        assert!(format("if then").is_err());
+        assert!(format_lua("if then").is_err());
     }
 }

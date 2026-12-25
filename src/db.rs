@@ -845,6 +845,12 @@ ALTER TABLE users ADD COLUMN sounds_every INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE users ADD COLUMN sound TEXT NOT NULL DEFAULT 'chime';
 ",
     ),
+    Migration::Sql(
+        r"
+-- The language an automation or library is written in: 'lua' or 'morrow'.
+ALTER TABLE automations ADD COLUMN language TEXT NOT NULL DEFAULT 'lua';
+",
+    ),
 ];
 
 /// Recreates the search index with prefix indexes, which make the prefix

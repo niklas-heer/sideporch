@@ -6,6 +6,7 @@ use std::{collections::HashMap, fmt::Write as _};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::{
+    automations::engine::Language,
     error::{AppError, AppResult},
     webhook::Attachment,
 };
@@ -3400,15 +3401,17 @@ pub struct Automation {
     pub hook_token: String,
     /// `automation`, or `library` for code other scripts `require`.
     pub kind: String,
+    pub language: Language,
     /// The settings the automation's file declares.
     pub settings: Vec<crate::automations::settings::Declaration>,
 }
 
-const AUTOMATION_COLUMNS: &str = "id, name, source, enabled, last_error, updated_at, COALESCE(hook_token, ''), kind, COALESCE(settings, '[]')";
+const AUTOMATION_COLUMNS: &str = "id, name, source, enabled, last_error, updated_at, COALESCE(hook_token, ''), kind, COALESCE(settings, '[]'), language";
 
 fn automation_from_row(row: &Row<'_>) -> rusqlite::Result<Automation> {
     // A list that no longer reads as declarations is treated as none.
     let settings: String = row.get(8)?;
+    let language: String = row.get(9)?;
     Ok(Automation {
         id: row.get(0)?,
         name: row.get(1)?,
@@ -3418,6 +3421,7 @@ fn automation_from_row(row: &Row<'_>) -> rusqlite::Result<Automation> {
         updated_at: row.get(5)?,
         hook_token: row.get(6)?,
         kind: row.get(7)?,
+        language: Language::from_key(&language).unwrap_or_default(),
         settings: serde_json::from_str(&settings).unwrap_or_default(),
     })
 }
@@ -3469,6 +3473,8 @@ pub struct AutomationEdit<'a> {
     pub saved_with: &'a str,
     /// Only used when creating: `automation` or `library`.
     pub kind: &'a str,
+    /// Only used when creating; an automation keeps its language.
+    pub language: Language,
 }
 
 /// Versions kept per automation.
@@ -3491,9 +3497,17 @@ pub fn save_automation(
         id
     } else {
         tx.execute(
-            "INSERT INTO automations (name, source, enabled, created_by, created_at, updated_at, hook_token, kind)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?5, lower(hex(randomblob(20))), ?6)",
-            params![edit.name, edit.source, edit.enabled, edit.user_id, now, edit.kind],
+            "INSERT INTO automations (name, source, enabled, created_by, created_at, updated_at, hook_token, kind, language)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?5, lower(hex(randomblob(20))), ?6, ?7)",
+            params![
+                edit.name,
+                edit.source,
+                edit.enabled,
+                edit.user_id,
+                now,
+                edit.kind,
+                edit.language.key()
+            ],
         )?;
         tx.last_insert_rowid()
     };

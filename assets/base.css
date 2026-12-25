@@ -248,6 +248,11 @@ html:not([data-pointer]) li:focus-within > .message-tools,
 .problem { width: 100%; padding: 0.2rem 0.5rem; border-radius: 0.35rem; text-align: left; font-family: var(--code-font, monospace); font-size: 0.75rem; }
 .problem:hover { background: var(--screen); }
 .problem-error { color: #B42318; }
+.problem-fix { margin: 0.1rem 0.5rem 0.35rem; padding: 0.1rem 0.6rem; border: 1px solid currentColor; border-radius: 999px; font-size: 0.75rem; font-weight: 600; color: var(--accent); }
+.problem-fix:hover { background: var(--screen); }
+.test-results { margin: 0.25rem 0 0.5rem; padding: 0; list-style: none; font-size: 0.8125rem; }
+.test-results .is-ok { color: #2F6B2F; }
+.test-results .is-error { color: #B42318; }
 .problem-warning { color: #A15C07; }
 .test-summary { font-weight: 700; }
 .test-summary.is-ok { color: #2F6B2F; }
@@ -286,7 +291,10 @@ html:not([data-pointer]) li:focus-within > .message-tools,
 .dark .code-completions { border-color: var(--night-line); background: var(--night-2); }
 .dark .code-completions li[aria-selected="true"] { background: var(--floor-2); }
 .dark .code-completions span, .dark .test-meta { color: var(--haint); }
-.dark .problem:hover { background: var(--night-2); }
+.dark .problem:hover, .dark .problem-fix:hover { background: var(--night-2); }
+.dark .problem-fix { color: var(--haint); }
+.dark .test-results .is-ok { color: #A6D98C; }
+.dark .test-results .is-error { color: #FDA29B; }
 .dark .test-log, .dark .code-preview { background: var(--night-2); }
 
 /* A hover card about someone, placed by app.js. */

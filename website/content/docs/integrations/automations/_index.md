@@ -1,12 +1,12 @@
 +++
 title = "Automations"
-description = "Small Lua scripts that react to messages, run on schedules, answer commands and webhooks, and call other services."
+description = "Small scripts in Lua or Morrow that react to messages, run on schedules, answer commands and webhooks, and call other services."
 weight = 3
 sort_by = "weight"
 template = "docs-section.html"
 +++
 
-Automations are small scripts that do the busywork in your chat. Like Slack workflows, each one says what should happen when something happens, but in a real language, [Lua](https://www.lua.org/manual/5.4/), so they can do more than a form of steps allows. Admins write them in the browser, under **Automations** in the account menu, test them against made-up events, and switch them on.
+Automations are small scripts that do the busywork in your chat. Like Slack workflows, each one says what should happen when something happens, but in a real language, so they can do more than a form of steps allows: [Lua](https://www.lua.org/manual/5.4/), or [Morrow](@/docs/integrations/automations/morrow.md), which has types and tests. Admins write them in the browser, under **Automations** in the account menu, test them against made-up events, and switch them on.
 
 ```lua
 -- Greet everyone who joins.
@@ -39,7 +39,8 @@ The [examples](@/docs/integrations/automations/examples.md) show each of these a
 2. Learn [the editor](@/docs/integrations/automations/editor.md): completions, the linter, test runs, run logs and history.
 3. See what scripts can [react to](@/docs/integrations/automations/triggers.md) and what they can [keep, call and share](@/docs/integrations/automations/data-and-services.md).
 4. Borrow from the [examples](@/docs/integrations/automations/examples.md), or [import](@/docs/integrations/automations/sharing.md) automations someone else wrote.
-5. Look things up in the [API reference](@/docs/integrations/automations/api.md), and know the [limits](@/docs/integrations/automations/limits.md).
+5. Prefer types and tests? Write them in [Morrow](@/docs/integrations/automations/morrow.md).
+6. Look things up in the [Lua reference](@/docs/integrations/automations/api.md) or the [Morrow reference](@/docs/integrations/automations/morrow-api.md), and know the [limits](@/docs/integrations/automations/limits.md).
 
 To have a model write automations for you, see [AI and MCP](@/docs/integrations/automations/ai-and-mcp.md).
 

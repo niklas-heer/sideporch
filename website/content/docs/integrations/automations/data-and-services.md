@@ -4,6 +4,8 @@ description = "Keep data between runs, keep API tokens out of scripts, call othe
 weight = 4
 +++
 
+The examples here are in Lua. [Morrow](@/docs/integrations/automations/morrow.md) has the same building blocks under slightly different names.
+
 ## Keeping data
 
 Each run starts fresh: local variables are gone when a handler returns, and a save or restart reloads the script. To remember something, save it with `sideporch.set(key, value)` and read it back with `sideporch.get(key)`. Each automation has its own store, which survives restarts, edits and updates.

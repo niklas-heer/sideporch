@@ -14,7 +14,7 @@ Sideporch is team chat you run yourself: channels, threads and direct messages f
 - **Familiar.** Channels, threads, mentions, reactions, search and notifications work the way people know from Slack, and you can [bring your Slack history along](@/docs/community/connect/move-from-slack.md).
 - **Easy to back up and move.** Everything lives in one directory. [Download a complete backup](@/docs/community/server/backups.md) from the browser, or have Sideporch write one every day.
 - **Connects with other servers.** Like Slack Connect, [two Sideporch servers can connect](@/docs/community/connect/other-servers.md) to share channels and let people write to each other.
-- **Works with your tools.** Monitors, CI and bots post through [Slack-compatible webhooks](@/docs/integrations/incoming-webhooks.md), so tools like Gatus and Grafana work unchanged. [Automations in Lua](@/docs/integrations/automations/_index.md) do the rest.
+- **Works with your tools.** Monitors, CI and bots post through [Slack-compatible webhooks](@/docs/integrations/incoming-webhooks.md), so tools like Gatus and Grafana work unchanged. [Automations in Lua or Morrow](@/docs/integrations/automations/_index.md) do the rest.
 
 {% <note> %}
 Sideporch is young. It works end to end, but expect rough edges, and read the [release notes](https://github.com/niklas-heer/sideporch/releases) before upgrading, until 1.0.

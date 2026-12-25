@@ -1,27 +1,23 @@
 //! One sandboxed Lua state per script, with the `sideporch` API.
-//!
-//! The same sandbox runs live scripts, dry runs from the editor, and the
-//! checks on AI drafts. An [`Environment`] decides where actions go (carried
-//! out or only described), where data is kept (the database or a scratch
-//! copy), and whether HTTP requests go out.
 
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
-    sync::{Arc, Mutex},
+    collections::HashSet,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
-use jiff::{Timestamp, tz::TimeZone};
+use jiff::tz::TimeZone;
 use mlua::{
     Function, HookTriggers, IntoLuaMulti, Lua, LuaOptions, LuaSerdeExt as _, StdLib, Table, Value,
     VmState,
 };
-use rusqlite::Connection;
-use serde::Serialize;
-use tokio::sync::mpsc as async_mpsc;
 
 use super::{
-    cron::Cron,
+    engine::{
+        Action, Call, ChannelRef, CommandTrigger, Environment, EventTrigger, Identity, Language,
+        Libraries, MAX_RESPONSE_BYTES, MEMORY_LIMIT, Outcome, Schedule, Sink, Storage, Triggers,
+        WebhookResponse, checked_buttons, checked_text,
+    },
     events::{
         ChannelEvent, CommandCall, Event, EventKind, MemberEvent, MessageEvent, ReactionEvent,
         WebhookRequest, valid_command_name,
@@ -29,109 +25,13 @@ use super::{
     http::{self, Http},
     settings::SettingValue,
 };
-use crate::store;
 
 /// Instructions a single call may run, checked every 1,000 instructions.
-const INSTRUCTION_BUDGET: u32 = 2_000_000;
+const INSTRUCTION_BUDGET: u64 = 2_000_000;
 const HOOK_INTERVAL: u32 = 1_000;
-const MEMORY_LIMIT: usize = 16 * 1024 * 1024;
-/// Messages and reactions a single call may send.
-const ACTION_LIMIT: usize = 20;
-/// HTTP requests a single call may make.
-const HTTP_LIMIT: usize = 10;
-const MIN_INTERVAL_SECS: u64 = 10;
-const MAX_VALUE_BYTES: usize = 64 * 1024;
-const MAX_LOG_LINES: usize = 200;
-const MAX_LOG_LINE: usize = 2_000;
-const MAX_RESPONSE_BYTES: usize = 256 * 1024;
 /// The chunk name, so errors read `script:3: …` and give the line.
 const CHUNK: &str = "=script";
 const LOADED: &str = "sideporch.loaded";
-
-/// Something a script asked Sideporch to do.
-#[derive(Debug, Clone)]
-pub enum Action {
-    Post {
-        automation_id: i64,
-        name: String,
-        channel: ChannelRef,
-        text: String,
-        thread: Option<i64>,
-        buttons: Vec<crate::store::Button>,
-    },
-    /// Changes the text or buttons of a message the automation posted.
-    Update {
-        automation_id: i64,
-        message_id: i64,
-        text: Option<String>,
-        buttons: Option<Vec<crate::store::Button>>,
-    },
-    React {
-        automation_id: i64,
-        channel_id: i64,
-        message_id: i64,
-        emoji: String,
-    },
-}
-
-#[derive(Debug, Clone)]
-pub enum ChannelRef {
-    /// A channel id, with the channel's name for run logs if known.
-    Id(i64, Option<String>),
-    Name(String),
-}
-
-impl Action {
-    /// One line for run logs and dry runs.
-    pub fn describe(&self) -> String {
-        match self {
-            Self::Post {
-                channel,
-                text,
-                thread,
-                buttons,
-                ..
-            } => {
-                let place = match channel {
-                    ChannelRef::Name(name) => format!("#{}", name.trim_start_matches('#')),
-                    ChannelRef::Id(_, Some(name)) => format!("#{name}"),
-                    ChannelRef::Id(id, None) => format!("channel {id}"),
-                };
-                let thread = thread.map_or_else(String::new, |id| format!(" (thread {id})"));
-                format!(
-                    "→ post in {place}{thread}: {text}{}",
-                    describe_buttons(buttons)
-                )
-            }
-            Self::Update {
-                message_id,
-                text,
-                buttons,
-                ..
-            } => format!(
-                "→ update message {message_id}: {}{}",
-                text.as_deref().unwrap_or("(same text)"),
-                buttons
-                    .as_deref()
-                    .map_or_else(String::new, describe_buttons)
-            ),
-            Self::React {
-                message_id, emoji, ..
-            } => format!("→ react :{emoji}: to message {message_id}"),
-        }
-    }
-}
-
-fn describe_buttons(buttons: &[crate::store::Button]) -> String {
-    if buttons.is_empty() {
-        return String::new();
-    }
-    let labels: Vec<String> = buttons
-        .iter()
-        .map(|button| format!("[{}]", button.label))
-        .collect();
-    format!(" {}", labels.join(" "))
-}
 
 /// Buttons from `options.buttons`: up to five `{ label, value, style }`.
 fn buttons_from(options: Option<&Table>) -> mlua::Result<Option<Vec<crate::store::Button>>> {
@@ -148,122 +48,15 @@ fn buttons_from(options: Option<&Table>) -> mlua::Result<Option<Vec<crate::store
         let label: String = entry.get("label")?;
         let value: Option<String> = entry.get("value")?;
         let style: Option<String> = entry.get("style")?;
-        let style = style.unwrap_or_default();
-        if !matches!(style.as_str(), "" | "primary" | "danger") {
-            return Err(mlua::Error::runtime(
-                "button style is \"primary\", \"danger\" or nothing",
-            ));
-        }
-        let label = label.trim().chars().take(40).collect::<String>();
-        if label.is_empty() {
-            return Err(mlua::Error::runtime("every button needs a label"));
-        }
         buttons.push(crate::store::Button {
-            value: value
-                .unwrap_or_else(|| label.clone())
-                .chars()
-                .take(200)
-                .collect(),
+            value: value.unwrap_or_else(|| label.trim().chars().take(40).collect()),
             label,
-            style,
+            style: style.unwrap_or_default(),
         });
     }
-    if buttons.len() > 5 {
-        return Err(mlua::Error::runtime("a message can have at most 5 buttons"));
-    }
-    Ok(Some(buttons))
-}
-
-/// Where a script's actions go.
-#[derive(Clone)]
-pub enum Sink {
-    Live(async_mpsc::UnboundedSender<Action>),
-    /// Collects actions instead of carrying them out.
-    Dry(Arc<Mutex<Vec<Action>>>),
-}
-
-/// Where `sideporch.get` and `sideporch.set` keep data.
-#[derive(Clone)]
-pub enum Storage {
-    Live(Arc<Mutex<Connection>>),
-    /// A scratch copy, so dry runs never change saved data.
-    Dry(Arc<Mutex<HashMap<String, String>>>),
-}
-
-impl Storage {
-    fn get(&self, id: i64, key: &str) -> mlua::Result<Option<String>> {
-        match self {
-            Self::Live(conn) => {
-                let conn = conn.lock().map_err(|_| unavailable())?;
-                store::automation_value(&conn, id, key).map_err(mlua::Error::runtime)
-            }
-            Self::Dry(data) => Ok(data.lock().map_err(|_| unavailable())?.get(key).cloned()),
-        }
-    }
-
-    fn set(&self, id: i64, key: &str, value: Option<&str>) -> mlua::Result<()> {
-        match self {
-            Self::Live(conn) => {
-                let conn = conn.lock().map_err(|_| unavailable())?;
-                store::set_automation_value(&conn, id, key, value).map_err(mlua::Error::runtime)
-            }
-            Self::Dry(data) => {
-                let mut data = data.lock().map_err(|_| unavailable())?;
-                match value {
-                    Some(value) => data.insert(key.to_owned(), value.to_owned()),
-                    None => data.remove(key),
-                };
-                drop(data);
-                Ok(())
-            }
-        }
-    }
-}
-
-fn unavailable() -> mlua::Error {
-    mlua::Error::runtime("data storage is unavailable")
-}
-
-/// Who a script acts as.
-#[derive(Debug, Clone)]
-pub struct Identity {
-    pub id: i64,
-    pub name: String,
-}
-
-/// Everything a script's state is built from.
-#[derive(Clone)]
-pub struct Environment {
-    pub identity: Identity,
-    pub storage: Storage,
-    pub sink: Sink,
-    /// Library sources by name, for `require`.
-    pub libraries: Arc<HashMap<String, String>>,
-    pub secrets: Arc<BTreeMap<String, String>>,
-    /// The automation's settings, as `sideporch.setting` reads them.
-    pub settings: Arc<BTreeMap<String, SettingValue>>,
-    /// `None` switches `sideporch.http` off.
-    pub http: Option<Arc<Http>>,
-    /// The default time zone for `sideporch.cron`.
-    pub timezone: TimeZone,
-}
-
-/// A response to a webhook request.
-#[derive(Debug, Clone, Serialize)]
-pub struct WebhookResponse {
-    pub status: u16,
-    pub content_type: String,
-    pub body: String,
-}
-
-impl WebhookResponse {
-    pub fn text(status: u16, body: &str) -> Self {
-        Self {
-            status,
-            content_type: "text/plain; charset=utf-8".to_owned(),
-            body: body.to_owned(),
-        }
-    }
+    checked_buttons(buttons)
+        .map(Some)
+        .map_err(mlua::Error::runtime)
 }
 
 /// Conditions a handler's event must meet.
@@ -368,50 +161,6 @@ pub struct Handler {
     pub function: Function,
 }
 
-#[derive(Debug, Clone)]
-pub enum Schedule {
-    Every(Duration),
-    Cron(Box<Cron>, TimeZone),
-}
-
-impl Schedule {
-    /// The first run after `now`.
-    pub fn next_after(&self, now: Timestamp) -> Option<Timestamp> {
-        match self {
-            Self::Every(every) => now
-                .checked_add(jiff::SignedDuration::try_from(*every).ok()?)
-                .ok(),
-            Self::Cron(cron, zone) => cron.next_after(now, zone),
-        }
-    }
-
-    pub fn describe(&self) -> String {
-        match self {
-            Self::Every(every) => format!("every {}", human_seconds(every.as_secs())),
-            Self::Cron(cron, zone) => format!(
-                "cron `{}` ({})",
-                cron.expression(),
-                zone.iana_name().unwrap_or("UTC")
-            ),
-        }
-    }
-}
-
-fn human_seconds(seconds: u64) -> String {
-    match seconds {
-        s if s % 86_400 == 0 => format!("{} day(s)", s / 86_400),
-        s if s % 3_600 == 0 => format!("{} hour(s)", s / 3_600),
-        s if s % 60 == 0 => format!("{} minute(s)", s / 60),
-        s => format!("{s} seconds"),
-    }
-}
-
-pub struct Timer {
-    pub schedule: Schedule,
-    pub next: Option<Timestamp>,
-    pub callback: Function,
-}
-
 pub struct CommandHandler {
     pub name: String,
     pub description: String,
@@ -419,55 +168,13 @@ pub struct CommandHandler {
     pub function: Function,
 }
 
-/// What a script listens to, for the automation list, MCP and dispatch.
-#[derive(Debug, Clone, Default, Serialize)]
-pub struct Triggers {
-    pub events: Vec<EventTrigger>,
-    pub schedules: Vec<ScheduleTrigger>,
-    pub commands: Vec<CommandTrigger>,
-    pub webhook: bool,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct EventTrigger {
-    pub event: EventKind,
-    pub description: String,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct ScheduleTrigger {
-    pub description: String,
-    /// Milliseconds since the Unix epoch.
-    pub next_run: Option<i64>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct CommandTrigger {
-    pub name: String,
-    pub description: String,
-    pub usage: String,
-}
-
-impl Triggers {
-    pub fn listens_to(&self, kind: EventKind) -> bool {
-        self.events.iter().any(|trigger| trigger.event == kind)
-    }
-
-    pub const fn is_empty(&self) -> bool {
-        self.events.is_empty()
-            && self.schedules.is_empty()
-            && self.commands.is_empty()
-            && !self.webhook
-    }
-}
-
 /// A loaded script and everything it registered.
 pub struct Script {
-    pub lua: Lua,
-    pub handlers: Vec<Handler>,
-    pub webhook: Option<Function>,
-    pub timers: Vec<Timer>,
-    pub commands: Vec<CommandHandler>,
+    lua: Lua,
+    handlers: Vec<Handler>,
+    webhook: Option<Function>,
+    timers: Vec<(Schedule, Function)>,
+    commands: Vec<CommandHandler>,
     /// For a library, the names its module table exports.
     pub exports: Vec<String>,
 }
@@ -490,14 +197,6 @@ impl Script {
                     }
                 })
                 .collect(),
-            schedules: self
-                .timers
-                .iter()
-                .map(|timer| ScheduleTrigger {
-                    description: timer.schedule.describe(),
-                    next_run: timer.next.map(Timestamp::as_millisecond),
-                })
-                .collect(),
             commands: self
                 .commands
                 .iter()
@@ -508,39 +207,16 @@ impl Script {
                 })
                 .collect(),
             webhook: self.webhook.is_some(),
+            ..Triggers::default()
         }
     }
-}
 
-/// What one call did.
-#[derive(Debug, Default)]
-pub struct Outcome {
-    /// Printed lines and descriptions of actions and requests, in order.
-    pub log: Vec<String>,
-    pub error: Option<String>,
-    pub instructions: u32,
-    pub duration: Duration,
-    /// Private answers from `sideporch.respond`.
-    pub responses: Vec<String>,
-}
-
-impl Outcome {
-    /// Adds a later call's log and result to this one.
-    pub fn absorb(&mut self, other: Self) {
-        self.log.extend(other.log);
-        self.responses.extend(other.responses);
-        if self.error.is_none() {
-            self.error = other.error;
-        }
-        self.instructions = self.instructions.saturating_add(other.instructions);
-        self.duration = self.duration.saturating_add(other.duration);
-    }
-
-    pub fn failed(error: &mlua::Error) -> Self {
-        Self {
-            error: Some(clean_error(error)),
-            ..Self::default()
-        }
+    /// The schedules it registered, in order; [`fire`] takes their index.
+    pub fn schedules(&self) -> Vec<Schedule> {
+        self.timers
+            .iter()
+            .map(|(schedule, _)| schedule.clone())
+            .collect()
     }
 }
 
@@ -549,29 +225,8 @@ impl Outcome {
 struct Registry {
     handlers: Vec<Handler>,
     webhook: Option<Function>,
-    timers: Vec<Timer>,
+    timers: Vec<(Schedule, Function)>,
     commands: Vec<CommandHandler>,
-}
-
-/// Limits and output of the current call.
-#[derive(Default)]
-struct Call {
-    instructions: u32,
-    actions: usize,
-    requests: usize,
-    log: Vec<String>,
-    /// `Some` while a command runs, collecting `sideporch.respond`.
-    responses: Option<Vec<String>>,
-}
-
-impl Call {
-    fn push(&mut self, line: &str) {
-        if self.log.len() < MAX_LOG_LINES {
-            self.log.push(line.chars().take(MAX_LOG_LINE).collect());
-        } else if self.log.len() == MAX_LOG_LINES {
-            self.log.push("… more output was dropped".to_owned());
-        }
-    }
 }
 
 /// Libraries being loaded, to catch `require` cycles.
@@ -583,7 +238,7 @@ struct Loading(HashSet<String>);
 pub fn load(environment: &Environment, source: &str) -> (Option<Script>, Outcome) {
     let lua = match sandbox(environment) {
         Ok(lua) => lua,
-        Err(error) => return (None, Outcome::failed(&error)),
+        Err(error) => return (None, Outcome::failed(clean_error(&error))),
     };
     lua.set_app_data(Registry::default());
     let chunk = lua
@@ -610,28 +265,29 @@ pub fn load(environment: &Environment, source: &str) -> (Option<Script>, Outcome
         }
         _ => Vec::new(),
     };
-    let now = Timestamp::now();
-    let timers = registry
-        .timers
-        .into_iter()
-        .map(|mut timer| {
-            timer.next = timer.schedule.next_after(now);
-            timer
-        })
-        .collect();
     let script = Script {
         lua,
         handlers: registry.handlers,
         webhook: registry.webhook,
-        timers,
+        timers: registry.timers,
         commands: registry.commands,
         exports,
     };
     (Some(script), outcome)
 }
 
+/// Calls the schedule at `index` in [`Script::schedules`].
+pub fn fire(script: &Script, index: usize) -> Outcome {
+    script
+        .timers
+        .get(index)
+        .map_or_else(Outcome::default, |(_, callback)| {
+            call(&script.lua, callback, ())
+        })
+}
+
 /// Calls a handler with a fresh budget and log.
-pub fn call(lua: &Lua, function: &Function, args: impl IntoLuaMulti) -> Outcome {
+fn call(lua: &Lua, function: &Function, args: impl IntoLuaMulti) -> Outcome {
     measure(lua, false, || function.call::<()>(args))
 }
 
@@ -668,37 +324,30 @@ pub fn run_command(script: &Script, command: &CommandCall) -> Option<Outcome> {
     }))
 }
 
-/// Calls a webhook handler and turns its return value into a response.
+/// Calls the webhook handler, if the script registered one, and turns its
+/// return value into a response.
 pub fn call_webhook(
-    lua: &Lua,
-    function: &Function,
+    script: &Script,
     request: &WebhookRequest,
-) -> (Outcome, Option<WebhookResponse>) {
+) -> Option<(Outcome, Option<WebhookResponse>)> {
+    let function = script.webhook.as_ref()?;
+    let lua = &script.lua;
     let mut response = None;
     let outcome = measure(lua, false, || {
         let value = function.call::<Value>(request_table(lua, request)?)?;
         response = Some(response_from(lua, value)?);
         Ok(())
     });
-    (outcome, response)
+    Some((outcome, response))
 }
 
 fn measure(lua: &Lua, command: bool, run: impl FnOnce() -> mlua::Result<()>) -> Outcome {
-    lua.set_app_data(Call {
-        responses: command.then(Vec::new),
-        ..Call::default()
-    });
+    lua.set_app_data(Call::new(command));
     let started = Instant::now();
     let result = run();
     let duration = started.elapsed();
     let call = lua.remove_app_data::<Call>().unwrap_or_default();
-    Outcome {
-        log: call.log,
-        error: result.err().map(|error| clean_error(&error)),
-        instructions: call.instructions,
-        duration,
-        responses: call.responses.unwrap_or_default(),
-    }
+    call.finish(result.err().map(|error| clean_error(&error)), duration)
 }
 
 /// A readable error: `line 3: attempt to index a nil value`.
@@ -755,7 +404,7 @@ fn sandbox(environment: &Environment) -> mlua::Result<Lua> {
         HookTriggers::new().every_nth_instruction(HOOK_INTERVAL),
         |lua, debug| {
             let exhausted = lua.app_data_mut::<Call>().is_some_and(|mut call| {
-                call.instructions = call.instructions.saturating_add(HOOK_INTERVAL);
+                call.instructions = call.instructions.saturating_add(u64::from(HOOK_INTERVAL));
                 call.instructions > INSTRUCTION_BUDGET
             });
             if exhausted {
@@ -837,7 +486,7 @@ fn registry(lua: &Lua) -> mlua::Result<mlua::AppDataRefMut<'_, Registry>> {
 }
 
 /// `require(name)` loads a library automation once per script.
-fn register_require(lua: &Lua, libraries: &Arc<HashMap<String, String>>) -> mlua::Result<()> {
+fn register_require(lua: &Lua, libraries: &Arc<Libraries>) -> mlua::Result<()> {
     lua.set_named_registry_value(LOADED, lua.create_table()?)?;
     lua.set_app_data(Loading::default());
     let libraries = Arc::clone(libraries);
@@ -849,9 +498,15 @@ fn register_require(lua: &Lua, libraries: &Arc<HashMap<String, String>>) -> mlua
             if !cached.is_nil() {
                 return Ok(cached);
             }
-            let Some(source) = libraries.get(&name) else {
-                return Err(mlua::Error::runtime(format!(
-                    "require: there is no library named `{name}`"
+            let Some(source) = libraries.get(Language::Lua, &name) else {
+                return Err(mlua::Error::runtime(libraries.language_of(&name).map_or_else(
+                    || format!("require: there is no library named `{name}`"),
+                    |language| {
+                        format!(
+                            "require: the library `{name}` is written in {}; a Lua script can only load Lua libraries",
+                            language.name()
+                        )
+                    },
                 )));
             };
             let first = lua
@@ -863,7 +518,7 @@ fn register_require(lua: &Lua, libraries: &Arc<HashMap<String, String>>) -> mlua
                 )));
             }
             let result = lua
-                .load(source.as_str())
+                .load(source)
                 .set_name(format!("={name}.lua"))
                 .set_mode(mlua::prelude::LuaChunkMode::Text)
                 .call::<Value>(name.as_str());
@@ -967,16 +622,9 @@ fn register_schedules(lua: &Lua, api: &Table, timezone: &TimeZone) -> mlua::Resu
     api.set(
         "every",
         lua.create_function(|lua, (seconds, callback): (u64, Function)| {
-            if seconds < MIN_INTERVAL_SECS {
-                return Err(mlua::Error::runtime(
-                    "sideporch.every: use at least 10 seconds",
-                ));
-            }
-            registry(lua)?.timers.push(Timer {
-                schedule: Schedule::Every(Duration::from_secs(seconds)),
-                next: None,
-                callback,
-            });
+            let schedule = Schedule::every(seconds)
+                .map_err(|error| mlua::Error::runtime(format!("sideporch.every: {error}")))?;
+            registry(lua)?.timers.push((schedule, callback));
             Ok(())
         })?,
     )?;
@@ -994,25 +642,13 @@ fn register_schedules(lua: &Lua, api: &Table, timezone: &TimeZone) -> mlua::Resu
                         ));
                     }
                 };
-                let cron = Cron::parse(&expression)
-                    .map_err(|error| mlua::Error::runtime(format!("sideporch.cron: {error}")))?;
-                let zone = match options
+                let timezone = options
                     .map(|options| options.get::<Option<String>>("timezone"))
                     .transpose()?
-                    .flatten()
-                {
-                    Some(name) => TimeZone::get(&name).map_err(|_| {
-                        mlua::Error::runtime(format!(
-                            "sideporch.cron: unknown time zone `{name}`; use a name such as Europe/Berlin"
-                        ))
-                    })?,
-                    None => default_zone.clone(),
-                };
-                registry(lua)?.timers.push(Timer {
-                    schedule: Schedule::Cron(Box::new(cron), zone),
-                    next: None,
-                    callback,
-                });
+                    .flatten();
+                let schedule = Schedule::cron(&expression, timezone.as_deref(), &default_zone)
+                    .map_err(|error| mlua::Error::runtime(format!("sideporch.cron: {error}")))?;
+                registry(lua)?.timers.push((schedule, callback));
                 Ok(())
             },
         )?,
@@ -1071,31 +707,10 @@ fn register_commands(lua: &Lua, api: &Table) -> mlua::Result<()> {
 /// Counts an action against the current call's limit, logs it, and hands
 /// it to the sink.
 fn act(lua: &Lua, sink: &Sink, action: Action) -> mlua::Result<()> {
-    let actions = {
-        let mut call = lua
-            .app_data_mut::<Call>()
-            .ok_or_else(|| mlua::Error::runtime("actions are not allowed here"))?;
-        call.actions = call.actions.saturating_add(1);
-        call.actions
-    };
-    if actions > ACTION_LIMIT {
-        return Err(mlua::Error::runtime(
-            "stopped: too many posts or reactions in one run",
-        ));
-    }
-    log(lua, &action.describe());
-    match sink {
-        Sink::Live(actions) => actions
-            .send(action)
-            .map_err(|_| mlua::Error::runtime("Sideporch is shutting down")),
-        Sink::Dry(actions) => {
-            actions
-                .lock()
-                .map_err(|_| mlua::Error::runtime("dry run failed"))?
-                .push(action);
-            Ok(())
-        }
-    }
+    lua.app_data_mut::<Call>()
+        .ok_or_else(|| mlua::Error::runtime("actions are not allowed here"))?
+        .act(sink, action)
+        .map_err(mlua::Error::runtime)
 }
 
 /// `post`, `reply`, `react` and `respond`.
@@ -1107,10 +722,8 @@ fn register_actions(lua: &Lua, api: &Table, identity: &Identity, sink: &Sink) ->
               text: String,
               thread: Option<i64>,
               buttons: Vec<crate::store::Button>| {
-            let text = text.trim();
-            if text.is_empty() {
-                return Err(mlua::Error::runtime("sideporch.post: the text is empty"));
-            }
+            let text = checked_text(&text)
+                .ok_or_else(|| mlua::Error::runtime("sideporch.post: the text is empty"))?;
             act(
                 lua,
                 &sink,
@@ -1118,7 +731,7 @@ fn register_actions(lua: &Lua, api: &Table, identity: &Identity, sink: &Sink) ->
                     automation_id: identity.id,
                     name: identity.name.clone(),
                     channel,
-                    text: text.chars().take(10_000).collect(),
+                    text,
                     thread,
                     buttons,
                 },
@@ -1185,25 +798,10 @@ fn register_respond(lua: &Lua, api: &Table) -> mlua::Result<()> {
     api.set(
         "respond",
         lua.create_function(|lua, (_command, text): (Table, String)| {
-            let text = text.trim();
-            if text.is_empty() {
-                return Err(mlua::Error::runtime("sideporch.respond: the text is empty"));
-            }
-            log(lua, &format!("→ respond privately: {text}"));
-            let mut call = lua
-                .app_data_mut::<Call>()
-                .ok_or_else(|| mlua::Error::runtime("sideporch.respond: not in a command"))?;
-            let responses = call.responses.as_mut().ok_or_else(|| {
-                mlua::Error::runtime("sideporch.respond only works in a command handler")
-            })?;
-            if responses.len() >= ACTION_LIMIT {
-                return Err(mlua::Error::runtime(
-                    "stopped: too many responses in one run",
-                ));
-            }
-            responses.push(text.chars().take(10_000).collect());
-            drop(call);
-            Ok(())
+            lua.app_data_mut::<Call>()
+                .ok_or_else(|| mlua::Error::runtime("sideporch.respond: not in a command"))?
+                .respond(&text)
+                .map_err(mlua::Error::runtime)
         })?,
     )
 }
@@ -1216,9 +814,7 @@ fn register_update(lua: &Lua, api: &Table, identity: &Identity, sink: &Sink) -> 
         "update",
         lua.create_function(
             move |lua, (message, text, options): (Table, Option<String>, Option<Table>)| {
-                let text = text
-                    .map(|text| text.trim().chars().take(10_000).collect::<String>())
-                    .filter(|text| !text.is_empty());
+                let text = text.and_then(|text| checked_text(&text));
                 act(
                     lua,
                     &update_sink,
@@ -1240,7 +836,9 @@ fn register_storage(lua: &Lua, api: &Table, id: i64, storage: Storage) -> mlua::
     let reader = storage.clone();
     api.set(
         "get",
-        lua.create_function(move |_, key: String| reader.get(id, &key))?,
+        lua.create_function(move |_, key: String| {
+            reader.get(id, &key).map_err(mlua::Error::runtime)
+        })?,
     )?;
     api.set(
         "set",
@@ -1255,16 +853,9 @@ fn register_storage(lua: &Lua, api: &Table, id: i64, storage: Storage) -> mlua::
                 }
                 Some(other) => Some(other.to_string()?),
             };
-            if key.len() > 200
-                || value
-                    .as_ref()
-                    .is_some_and(|value| value.len() > MAX_VALUE_BYTES)
-            {
-                return Err(mlua::Error::runtime(
-                    "sideporch.set: key or value is too long",
-                ));
-            }
-            storage.set(id, &key, value.as_deref())
+            storage
+                .set(id, &key, value.as_deref())
+                .map_err(mlua::Error::runtime)
         })?,
     )
 }
@@ -1377,41 +968,16 @@ fn register_http(lua: &Lua, api: &Table, client: Option<Arc<Http>>) -> mlua::Res
                 "sideporch.http: requests are switched off in this run",
             ));
         };
-        let requests = {
-            let mut call = lua
-                .app_data_mut::<Call>()
-                .ok_or_else(|| mlua::Error::runtime("sideporch.http: not allowed here"))?;
-            call.requests = call.requests.saturating_add(1);
-            call.requests
-        };
-        if requests > HTTP_LIMIT {
-            return Err(mlua::Error::runtime(
-                "stopped: more than 10 HTTP requests in one run",
-            ));
-        }
         let request = http_request(lua, options)?;
-        let shown = format!(
-            "{} {}",
-            request.method.to_uppercase(),
-            request.url.split('?').next().unwrap_or_default()
-        );
-        match client.send(request) {
-            Ok(response) => {
-                log(
-                    lua,
-                    &format!(
-                        "→ {shown} {} ({} ms)",
-                        response.status,
-                        response.elapsed.as_millis()
-                    ),
-                );
-                http_response(lua, &response)
-            }
-            Err(error) => {
-                log(lua, &format!("→ {shown} failed: {error}"));
-                Err(mlua::Error::runtime(format!("sideporch.http: {error}")))
-            }
-        }
+        let mut call = lua
+            .app_data_mut::<Call>()
+            .ok_or_else(|| mlua::Error::runtime("sideporch.http: not allowed here"))?;
+        call.may_request().map_err(mlua::Error::runtime)?;
+        let answer = call.send(client, request);
+        drop(call);
+        let response =
+            answer.map_err(|error| mlua::Error::runtime(format!("sideporch.http: {error}")))?;
+        http_response(lua, &response)
     };
     let send = Arc::new(send);
     let table = lua.create_table()?;
@@ -1598,37 +1164,18 @@ fn response_from(lua: &Lua, value: Value) -> mlua::Result<WebhookResponse> {
     Ok(response)
 }
 
-/// A dry environment: actions are collected, data is a scratch copy.
-pub fn dry_environment(
-    name: &str,
-    data: HashMap<String, String>,
-    libraries: Arc<HashMap<String, String>>,
-    secrets: Arc<BTreeMap<String, String>>,
-    settings: Arc<BTreeMap<String, SettingValue>>,
-    http: Option<Arc<Http>>,
-    timezone: TimeZone,
-) -> Environment {
-    Environment {
-        identity: Identity {
-            id: 0,
-            name: name.to_owned(),
-        },
-        storage: Storage::Dry(Arc::new(Mutex::new(data))),
-        sink: Sink::Dry(Arc::default()),
-        libraries,
-        secrets,
-        settings,
-        http,
-        timezone,
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    use std::{collections::BTreeMap, sync::Mutex};
+
     use super::*;
 
     fn environment(libraries: &[(&str, &str)]) -> (Environment, Arc<Mutex<Vec<Action>>>) {
         let actions = Arc::new(Mutex::new(Vec::new()));
+        let mut shared = Libraries::default();
+        for (name, source) in libraries {
+            shared.insert(Language::Lua, (*name).to_owned(), (*source).to_owned());
+        }
         let environment = Environment {
             identity: Identity {
                 id: 1,
@@ -1636,12 +1183,7 @@ mod tests {
             },
             storage: Storage::Dry(Arc::default()),
             sink: Sink::Dry(Arc::clone(&actions)),
-            libraries: Arc::new(
-                libraries
-                    .iter()
-                    .map(|(name, source)| ((*name).to_owned(), (*source).to_owned()))
-                    .collect(),
-            ),
+            libraries: Arc::new(shared),
             secrets: Arc::new(BTreeMap::from([("TOKEN".to_owned(), "s3cret".to_owned())])),
             settings: Arc::new(BTreeMap::new()),
             http: None,
@@ -1760,17 +1302,16 @@ sideporch.on("message", function(msg) print("any", msg.event) end)"##,
 sideporch.every(3600, function() end)"#,
         );
         assert_eq!(outcome.error, None);
-        let triggers = script.unwrap().triggers();
+        let schedules = script.unwrap().schedules();
         assert_eq!(
-            triggers.schedules[0].description,
+            schedules[0].describe(),
             "cron `0 9 * * mon-fri` (Europe/Berlin)"
         );
-        assert_eq!(triggers.schedules[1].description, "every 1 hour(s)");
+        assert_eq!(schedules[1].describe(), "every 1 hour(s)");
         assert!(
-            triggers
-                .schedules
+            schedules
                 .iter()
-                .all(|schedule| schedule.next_run.is_some())
+                .all(|schedule| schedule.next_after(jiff::Timestamp::now()).is_some())
         );
         let (_, outcome, _) = dry(r#"sideporch.cron("61 * * * *", function() end)"#);
         assert!(outcome.error.unwrap().contains("outside 0-59"));
@@ -1851,7 +1392,6 @@ end)"#,
   return { status = 202, body = req.method .. " " .. req.query.q }
 end)"#);
         let script = script.unwrap();
-        let handler = script.webhook.as_ref().unwrap();
         let request = |path: &str| WebhookRequest {
             method: "POST".to_owned(),
             path: path.to_owned(),
@@ -1859,12 +1399,12 @@ end)"#);
             headers: Vec::new(),
             body: r#"{"n": 5}"#.to_owned(),
         };
-        let (_, response) = call_webhook(&script.lua, handler, &request(""));
+        let (_, response) = call_webhook(&script, &request("")).unwrap();
         let response = response.unwrap();
         assert_eq!((response.status, response.body.as_str()), (202, "POST hi"));
-        let (_, response) = call_webhook(&script.lua, handler, &request("/json"));
+        let (_, response) = call_webhook(&script, &request("/json")).unwrap();
         assert_eq!(response.unwrap().body, r#"{"got":5}"#);
-        let (_, response) = call_webhook(&script.lua, handler, &request("/empty"));
+        let (_, response) = call_webhook(&script, &request("/empty")).unwrap();
         assert_eq!(response.unwrap().status, 204);
     }
 

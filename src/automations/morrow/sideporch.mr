@@ -1,0 +1,209 @@
+/// A message in a public channel.
+pub record Message {
+    id: Int = 1,
+    /// The channel's name, without `#`.
+    channel: String = "general",
+    channel_id: Int = 1,
+    /// The text as written, in Markdown.
+    text: String = "",
+    /// The author's display name.
+    author: String = "Someone",
+    /// The author's username; `None` for bots and webhooks.
+    username: Option<String> = Some("someone"),
+    is_bot: Bool = false,
+    /// The thread's first message, or `None` outside threads.
+    thread_id: Option<Int> = None,
+}
+
+/// Someone added or removed a reaction.
+pub record Reaction {
+    /// The emoji's name, such as `thumbsup`.
+    emoji: String,
+    user: String = "Someone",
+    username: String = "someone",
+    message: Message = Message(),
+}
+
+/// Someone created an account.
+pub record Member {
+    user: String,
+    username: String = "someone",
+}
+
+/// Someone created a public channel.
+pub record Channel {
+    channel: String,
+    channel_id: Int = 1,
+    user: String = "Someone",
+    username: String = "someone",
+}
+
+/// Someone clicked a button under one of this automation's messages.
+pub record Click {
+    /// The button's value.
+    value: String,
+    label: String = "",
+    user: String = "Someone",
+    username: String = "someone",
+    /// The message with the button.
+    message: Message = Message(),
+}
+
+/// A slash command this automation answers. List them in `commands()`.
+pub record Command {
+    /// The name people type after `/`.
+    name: String,
+    /// One line for `/help` and the message box's suggestions.
+    description: String = "",
+    /// What may follow the name, such as `<service>`.
+    usage: String = "",
+}
+
+/// Someone ran one of this automation's slash commands.
+pub record CommandCall {
+    name: String,
+    /// Everything typed after the name.
+    text: String = "",
+    /// The words of `text`.
+    args: List<String> = [],
+    user: String = "Someone",
+    username: String = "someone",
+    /// The channel's name, or an empty string in direct messages.
+    channel: String = "general",
+    channel_id: Int = 1,
+    thread_id: Option<Int> = None,
+}
+
+/// When a schedule fires.
+pub enum When {
+    /// Every so many seconds, at least 10. The first run comes one interval after the script loads.
+    Every(Int),
+    /// A cron expression, `minute hour day-of-month month day-of-week`, such as `0 9 * * mon-fri` or `@daily`.
+    Cron(String),
+}
+
+/// A schedule this automation runs on. List them in `schedules()`.
+pub record Schedule {
+    /// The name `on_schedule` receives.
+    name: String,
+    when: When,
+    /// A time zone such as `Europe/Berlin`. `None` uses the one in the automation settings.
+    timezone: Option<String> = None,
+}
+
+/// An HTTP request to this automation's webhook URL.
+pub record Request {
+    method: String = "POST",
+    /// The part of the URL after the webhook token, such as `/deploy`, or an empty string.
+    path: String = "",
+    query: Map<String, String> = [:],
+    /// Header names are in lower case.
+    headers: Map<String, String> = [:],
+    body: String = "",
+}
+
+/// The answer to a webhook request.
+pub record Response {
+    status: Int = 200,
+    body: String = "",
+    content_type: String = "text/plain; charset=utf-8",
+}
+
+/// How a button looks.
+pub enum ButtonStyle {
+    Plain,
+    Primary,
+    Danger,
+}
+
+/// A button under a message. Clicking it calls `on_button`.
+pub record Button {
+    label: String,
+    value: String,
+    style: ButtonStyle = ButtonStyle::Plain,
+}
+
+/// A message to send.
+pub record Post {
+    /// A public channel's name, with or without `#`.
+    channel: String,
+    text: String,
+    /// The id of a message to answer in its thread.
+    thread: Option<Int> = None,
+    /// Up to five buttons.
+    buttons: List<Button> = [],
+}
+
+/// A change to one of this automation's own messages. What is `None` stays as it is.
+pub record Edit {
+    text: Option<String> = None,
+    /// The new buttons; `Some([])` removes them.
+    buttons: Option<List<Button>> = None,
+}
+
+/// An HTTP request to another service.
+pub record HttpRequest {
+    url: String,
+    method: String = "GET",
+    headers: Map<String, String> = [:],
+    body: String = "",
+    /// How long to wait, in seconds, from 1 to 30.
+    timeout: Int = 10,
+}
+
+/// What another service answered.
+pub record HttpResponse {
+    status: Int = 200,
+    /// Header names are in lower case.
+    headers: Map<String, String> = [:],
+    body: String = "",
+}
+
+impl HttpResponse {
+    /// Whether the status is between 200 and 299.
+    pub pure fn ok(self) -> Bool {
+        self.status >= 200 && self.status < 300
+    }
+}
+
+/// Posts to the public channel `channel` under the automation's name. Text is GitHub-flavored Markdown.
+pub extern fn post(channel: String, text: String)
+
+/// Posts with a thread or up to five buttons.
+pub extern fn send(post: Post)
+
+/// Answers `message` in its thread.
+pub extern fn reply(message: Message, text: String)
+
+/// Changes a message this automation posted, such as `click.message`.
+pub extern fn update(message: Message, edit: Edit)
+
+/// Adds the reaction `emoji`, by name, such as `white_check_mark` or a custom emoji.
+pub extern fn react(message: Message, emoji: String)
+
+/// Answers a slash command with Markdown that only the person who typed it sees. Works in `on_command`.
+pub extern fn respond(text: String)
+
+/// Writes a line to the automation's run log.
+pub extern fn log(text: String)
+
+/// The string saved under `key`. Saved data belongs to this automation and survives restarts and edits.
+pub extern fn get(key: String) -> Option<String>
+
+/// Saves `value` under `key`. Keys take up to 200 bytes and values up to 64 kB; save records with `value.to_json()` and read them back with `parse_json()`.
+pub extern fn set(key: String, value: String)
+
+/// Forgets what is saved under `key`.
+pub extern fn delete(key: String)
+
+/// The current Unix time in seconds.
+pub extern fn now() -> Int
+
+/// Sends an HTTP request. `Err` says why no answer came; an answer with an error status is `Ok`. Redirects are not followed.
+pub extern fn fetch(request: HttpRequest) -> Result<HttpResponse, String>
+
+/// The secret `name`, such as an API token. Secret values are replaced in run logs.
+pub extern fn secret(name: String) -> Option<String>
+
+/// The value of the setting `name` on the automation's page, or its default. Numbers and booleans come as text.
+pub extern fn setting(name: String) -> Option<String>

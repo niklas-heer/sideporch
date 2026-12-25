@@ -1,0 +1,17 @@
+/// Other Morrow automations use this library with `import name`.
+import sideporch
+
+/// Fetches `url` and returns the body, or why that failed.
+pub fn fetch_text(url: String) -> Result<String, String> {
+    let response = sideporch.fetch(sideporch.HttpRequest(url: url))?
+    if response.ok() {
+        Ok(response.body)
+    } else {
+        Err(f"{url} answered with status {response.status}")
+    }
+}
+
+test "reports an error status" {
+    mock sideporch.fetch = |request| Ok(sideporch.HttpResponse(status: 503))
+    assert_eq(fetch_text("https://example.com"), Err("https://example.com answered with status 503"))
+}

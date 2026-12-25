@@ -53,7 +53,7 @@ mod updates;
 pub use gifs::Posted as GifPosted;
 pub use message::message_href;
 
-pub use automation::{Change, apply_change, restore_version, run_test, sharing};
+pub use automation::{Change, apply_change, restore_version, run_lint, run_test, sharing};
 pub use bans::DURATIONS as BAN_DURATIONS;
 
 /// Messages shown per page of channel history.

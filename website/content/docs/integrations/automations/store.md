@@ -1,7 +1,7 @@
 +++
 title = "Automation store"
 description = "Browse automations other people publish, and install one with a click after a preview."
-weight = 7
+weight = 8
 +++
 
 The automation store is a catalogue of automation files. Under **Automations → Browse the store**, an admin sees what it lists and installs one with a click. Nothing is installed without a preview, and an installed automation starts switched off, as with any [import](@/docs/integrations/automations/sharing.md).

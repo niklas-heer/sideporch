@@ -20,7 +20,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::{
-    automations::{self, TestTrigger, api, tooling},
+    automations::{self, Language, Libraries, TestTrigger, api, tooling},
     error::{AppError, AppResult},
     secrets::Vault,
     store,
@@ -281,8 +281,9 @@ pub struct ScriptRequest {
     pub name: String,
     pub source: String,
     pub channels: Vec<String>,
-    /// Library automations by name, which the script may `require`.
-    pub libraries: std::collections::HashMap<String, String>,
+    pub language: Language,
+    /// Library automations, which the script may load.
+    pub libraries: Libraries,
     /// Whether the script is itself a library.
     pub library: bool,
 }
@@ -297,7 +298,31 @@ pub struct Draft {
     pub load_error: Option<String>,
 }
 
-fn system_prompt() -> String {
+fn system_prompt(language: Language) -> String {
+    match language {
+        Language::Lua => lua_prompt(),
+        Language::Morrow => morrow_prompt(),
+    }
+}
+
+fn morrow_prompt() -> String {
+    format!(
+        "You write automations for Sideporch, a self-hosted team chat. Automations are Morrow scripts \
+that run in a sandbox inside the server. You may not know Morrow: it is described below, and only what is \
+described there exists.\n\n{}\n\n\
+Rules:\n\
+- Answer with the complete script in one ```morrow code block, then at most three short sentences \
+that explain what it does and anything the admin must set up (such as a channel or the webhook URL).\n\
+- Handle `None` and `Err` instead of stopping the script, keep it short and readable, and put a `///` \
+comment above each function.\n\
+- Add one or two `test` blocks that check what the script decides, with mocks for every host function they reach.\n\
+- Refer to channels by name without `#`. Only use channels that exist, unless the request names another.\n\
+- There is no file or OS access; if a request needs one, say so and do what is possible.",
+        Language::Morrow.reference()
+    )
+}
+
+fn lua_prompt() -> String {
     format!(
         "You write automations for Sideporch, a self-hosted team chat. Automations are Lua 5.4 scripts \
 that run in a sandbox inside the server and use only the API below.\n\n{}\n\n\
@@ -314,6 +339,7 @@ script short and readable, with a comment above each handler.\n\
 }
 
 fn user_prompt(request: &ScriptRequest) -> String {
+    let language = request.language.key();
     let channels = if request.channels.is_empty() {
         "none yet".to_owned()
     } else {
@@ -322,15 +348,17 @@ fn user_prompt(request: &ScriptRequest) -> String {
     let current = if request.source.trim().is_empty() {
         "The script is empty.".to_owned()
     } else {
-        format!("The current script:\n```lua\n{}\n```", request.source)
+        format!(
+            "The current script:\n```{language}\n{}\n```",
+            request.source
+        )
     };
     let name = if request.name.trim().is_empty() {
         "not named yet"
     } else {
         request.name.as_str()
     };
-    let mut libraries: Vec<(&String, &String)> = request.libraries.iter().collect();
-    libraries.sort();
+    let libraries: Vec<(&str, &str)> = request.libraries.in_language(request.language).collect();
     let libraries = if libraries.is_empty() {
         "There are no libraries yet.".to_owned()
     } else {
@@ -338,15 +366,22 @@ fn user_prompt(request: &ScriptRequest) -> String {
             .into_iter()
             .map(|(name, source)| {
                 let source: String = source.chars().take(4_000).collect();
-                format!("Library `{name}` (use `require(\"{name}\")`):\n```lua\n{source}\n```")
+                format!(
+                    "Library `{name}` (use `{}`):\n```{language}\n{source}\n```",
+                    request.language.loads(name)
+                )
             })
             .collect();
         listed.join("\n\n")
     };
-    let kind = if request.library {
-        "This script is a library: it returns a module table that other automations use with `require`, and it should not register handlers itself."
-    } else {
-        "This script is an automation."
+    let kind = match (request.library, request.language) {
+        (true, Language::Lua) => {
+            "This script is a library: it returns a module table that other automations use with `require`, and it should not register handlers itself."
+        }
+        (true, Language::Morrow) => {
+            "This script is a library: other automations import it and use its public functions, so it should not define handlers such as on_message."
+        }
+        (false, _) => "This script is an automation.",
     };
     format!(
         "Automation name: {name}\n{kind}\nPublic channels: {channels}\n\n{libraries}\n\n{current}\n\nRequest: {}",
@@ -375,14 +410,15 @@ fn split_answer(answer: &str) -> (Option<String>, String) {
     (Some(code), explanation)
 }
 
-/// Lints the script and runs its top level in a dry run.
-/// Lints the script and loads it in a dry run without network access.
+/// Lints the script, loads it in a dry run without network access, and
+/// runs its own tests.
 async fn check(
+    language: Language,
     source: String,
-    libraries: std::collections::HashMap<String, String>,
+    libraries: Libraries,
 ) -> AppResult<(Vec<tooling::Diagnostic>, Option<String>)> {
     tokio::task::spawn_blocking(move || {
-        let diagnostics = tooling::lint(&source);
+        let diagnostics = tooling::lint(language, &source, &libraries);
         let load_error = if tooling::has_errors(&diagnostics) {
             None
         } else {
@@ -394,7 +430,23 @@ async fn check(
                 declared: std::collections::BTreeMap::new(),
                 http: false,
             };
-            automations::test("Automation", &source, context, &TestTrigger::Load).error
+            let report =
+                automations::test("Automation", language, &source, context, &TestTrigger::Load);
+            report.error.or_else(|| {
+                let failed: Vec<String> = report
+                    .tests
+                    .iter()
+                    .filter(|test| !test.passed)
+                    .map(|test| {
+                        format!(
+                            "the test \"{}\" failed: {}",
+                            test.name,
+                            test.error.as_deref().unwrap_or_default()
+                        )
+                    })
+                    .collect();
+                (!failed.is_empty()).then(|| failed.join("; "))
+            })
         };
         (diagnostics, load_error)
     })
@@ -417,7 +469,7 @@ pub async fn write_script(
     provider: &Provider,
     request: &ScriptRequest,
 ) -> AppResult<Draft> {
-    let system = system_prompt();
+    let system = system_prompt(request.language);
     let mut turns = vec![Turn {
         role: "user",
         text: user_prompt(request),
@@ -432,11 +484,12 @@ pub async fn write_script(
                 explanation.chars().take(500).collect::<String>()
             )));
         };
-        let (diagnostics, load_error) = check(code.clone(), request.libraries.clone()).await?;
+        let (diagnostics, load_error) =
+            check(request.language, code.clone(), request.libraries.clone()).await?;
         let feedback = problems(&diagnostics, load_error.as_deref());
         if feedback.is_none() || round >= REPAIR_ROUNDS {
             let source = if feedback.is_none() {
-                tooling::format(&code).unwrap_or(code)
+                tooling::format(request.language, &code).unwrap_or(code)
             } else {
                 code
             };
@@ -479,6 +532,9 @@ mod tests {
 
     #[test]
     fn the_prompt_carries_the_reference() {
-        assert!(system_prompt().contains("sideporch.on_webhook(handler)"));
+        assert!(system_prompt(Language::Lua).contains("sideporch.on_webhook(handler)"));
+        let morrow = system_prompt(Language::Morrow);
+        assert!(morrow.contains("pub record Message"));
+        assert!(morrow.contains("on_webhook"));
     }
 }

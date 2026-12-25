@@ -12,13 +12,16 @@ use std::collections::{BTreeSet, HashSet};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    KIND_AUTOMATION, KIND_LIBRARY, MAX_SOURCE_BYTES, settings, settings::Declaration, tooling,
-    valid_library_name,
+    KIND_AUTOMATION, KIND_LIBRARY, Language, Libraries, MAX_SOURCE_BYTES, Permission, morrow,
+    settings, settings::Declaration, tooling, valid_library_name,
 };
 use crate::store::Automation;
 
 pub const FORMAT: &str = "sideporch-automations";
-pub const VERSION: u32 = 1;
+/// The newest format this Sideporch reads. Version 2 added scripts in
+/// other languages than Lua, which a file names in each item; files that
+/// hold only Lua are still written as version 1, so older servers read them.
+pub const VERSION: u32 = 2;
 /// The most automations and libraries one file may hold.
 pub const MAX_ITEMS: usize = 100;
 /// The largest file Sideporch reads, in bytes.
@@ -47,6 +50,9 @@ pub struct Bundle {
 pub struct Item {
     /// `automation`, or `library` for code automations `require`.
     pub kind: String,
+    /// The language of the source; Lua unless the file says otherwise.
+    #[serde(default, skip_serializing_if = "is_lua")]
+    pub language: Language,
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
@@ -54,7 +60,7 @@ pub struct Item {
     /// Secrets the script reads with `sideporch.secret`.
     #[serde(default)]
     pub secrets: Vec<String>,
-    /// Libraries the script loads with `require`.
+    /// Libraries the script loads with `require` or `import`.
     #[serde(default)]
     pub requires: Vec<String>,
     /// Settings an admin fills in on the automation's page, read with
@@ -63,15 +69,22 @@ pub struct Item {
     pub settings: Vec<Declaration>,
 }
 
+/// `serde` passes the field by reference.
+#[allow(clippy::trivially_copy_pass_by_ref)]
+const fn is_lua(language: &Language) -> bool {
+    matches!(language, Language::Lua)
+}
+
 impl Item {
     fn new(automation: &Automation) -> Self {
         Self {
             kind: automation.kind.clone(),
+            language: automation.language,
             name: automation.name.clone(),
             description: None,
             source: automation.source.clone(),
-            secrets: secrets_used(&automation.source),
-            requires: libraries_required(&automation.source),
+            secrets: secrets_used(automation.language, &automation.source),
+            requires: libraries_required(automation.language, &automation.source),
             settings: automation.settings.clone(),
         }
     }
@@ -111,13 +124,19 @@ fn literal_arguments(source: &str, call: &str) -> Vec<String> {
 }
 
 /// Names of the secrets `source` reads.
-pub fn secrets_used(source: &str) -> Vec<String> {
-    literal_arguments(source, "sideporch.secret")
+pub fn secrets_used(language: Language, source: &str) -> Vec<String> {
+    match language {
+        Language::Lua => literal_arguments(source, "sideporch.secret"),
+        Language::Morrow => morrow::check::secrets_used(source),
+    }
 }
 
 /// Names of the libraries `source` loads.
-pub fn libraries_required(source: &str) -> Vec<String> {
-    literal_arguments(source, "require")
+pub fn libraries_required(language: Language, source: &str) -> Vec<String> {
+    match language {
+        Language::Lua => literal_arguments(source, "require"),
+        Language::Morrow => morrow::check::libraries_required(source),
+    }
 }
 
 /// A file with the chosen automations, or everything when `chosen` is
@@ -138,7 +157,7 @@ pub fn export(all: &[Automation], chosen: &[i64]) -> Bundle {
     // Libraries can need libraries too.
     let mut pending: Vec<String> = picked
         .iter()
-        .flat_map(|automation| libraries_required(&automation.source))
+        .flat_map(|automation| libraries_required(automation.language, &automation.source))
         .collect();
     while let Some(name) = pending.pop() {
         if let Some(library) = all
@@ -146,7 +165,7 @@ pub fn export(all: &[Automation], chosen: &[i64]) -> Bundle {
             .find(|automation| automation.kind == KIND_LIBRARY && automation.name == name)
             && libraries.insert(library.name.as_str())
         {
-            pending.extend(libraries_required(&library.source));
+            pending.extend(libraries_required(library.language, &library.source));
         }
     }
     let mut items: Vec<Item> = all
@@ -164,7 +183,11 @@ pub fn export(all: &[Automation], chosen: &[i64]) -> Bundle {
     );
     Bundle {
         format: FORMAT.to_owned(),
-        version: VERSION,
+        version: if items.iter().all(|item| is_lua(&item.language)) {
+            1
+        } else {
+            VERSION
+        },
         sideporch: env!("CARGO_PKG_VERSION").to_owned(),
         description: None,
         author: None,
@@ -214,7 +237,7 @@ pub fn parse(text: &str) -> Result<Bundle, String> {
             return Err(format!("{} is longer than 100 kB.", item.name));
         }
         if item.is_library() {
-            if !valid_library_name(&item.name) {
+            if !valid_library_name(item.language, &item.name) {
                 return Err(format!("{} isn't a valid library name.", item.name));
             }
             if !libraries.insert(item.name.clone()) {
@@ -225,8 +248,8 @@ pub fn parse(text: &str) -> Result<Bundle, String> {
             return Err(format!("{}: {error}.", item.name));
         }
         // What a script needs is read from the script, not taken on trust.
-        item.secrets = secrets_used(&item.source);
-        item.requires = libraries_required(&item.source);
+        item.secrets = secrets_used(item.language, &item.source);
+        item.requires = libraries_required(item.language, &item.source);
     }
     // Libraries first, so automations find them when they start.
     bundle.items.sort_by_key(|item| !item.is_library());
@@ -271,17 +294,29 @@ pub struct Plan {
     pub existing: Option<i64>,
     /// The existing one has the same script.
     pub unchanged: bool,
+    /// The existing one is written in another language, so it can't be
+    /// replaced.
+    pub other_language: bool,
     /// Secrets it reads that this server doesn't have yet.
     pub missing_secrets: Vec<String>,
     /// Libraries it loads that are neither here nor in the file.
     pub missing_libraries: Vec<String>,
     pub errors: usize,
     pub warnings: usize,
+    /// All it could do, where its language can tell.
+    pub permissions: Option<Vec<Permission>>,
 }
 
 impl Plan {
     /// What to offer, the suggestion first.
     pub fn choices(&self) -> Vec<Action> {
+        if self.other_language {
+            return if self.item.is_library() {
+                vec![Action::Skip]
+            } else {
+                vec![Action::Copy, Action::Skip]
+            };
+        }
         match (self.existing, self.item.is_library(), self.unchanged) {
             (None, _, _) => vec![Action::Import, Action::Skip],
             (Some(_), true, _) | (Some(_), _, true) => vec![Action::Skip, Action::Replace],
@@ -297,18 +332,11 @@ impl Plan {
 
 /// Checks each item of `bundle` against the automations and secrets here.
 pub fn plan(bundle: &Bundle, here: &[Automation], secrets: &BTreeSet<String>) -> Vec<Plan> {
-    let libraries: BTreeSet<&str> = here
-        .iter()
-        .filter(|automation| automation.kind == KIND_LIBRARY)
-        .map(|automation| automation.name.as_str())
-        .chain(
-            bundle
-                .items
-                .iter()
-                .filter(|item| item.is_library())
-                .map(|item| item.name.as_str()),
-        )
-        .collect();
+    // Importing can add or replace libraries, so the file's come first.
+    let mut libraries = Libraries::from_automations(here);
+    for item in bundle.items.iter().filter(|item| item.is_library()) {
+        libraries.insert(item.language, item.name.clone(), item.source.clone());
+    }
     bundle
         .items
         .iter()
@@ -316,14 +344,18 @@ pub fn plan(bundle: &Bundle, here: &[Automation], secrets: &BTreeSet<String>) ->
             let existing = here
                 .iter()
                 .find(|automation| automation.kind == item.kind && automation.name == item.name);
-            let problems = tooling::lint(&item.source);
+            let problems = tooling::lint(item.language, &item.source, &libraries);
             let errors = problems
                 .iter()
                 .filter(|problem| problem.severity == tooling::Severity::Error)
                 .count();
             Plan {
                 existing: existing.map(|automation| automation.id),
-                unchanged: existing.is_some_and(|automation| automation.source == item.source),
+                unchanged: existing.is_some_and(|automation| {
+                    automation.source == item.source && automation.language == item.language
+                }),
+                other_language: existing
+                    .is_some_and(|automation| automation.language != item.language),
                 missing_secrets: item
                     .secrets
                     .iter()
@@ -333,10 +365,14 @@ pub fn plan(bundle: &Bundle, here: &[Automation], secrets: &BTreeSet<String>) ->
                 missing_libraries: item
                     .requires
                     .iter()
-                    .filter(|name| !libraries.contains(name.as_str()))
+                    .filter(|name| libraries.get(item.language, name).is_none())
                     .cloned()
                     .collect(),
                 errors,
+                permissions: match item.language {
+                    Language::Lua => None,
+                    Language::Morrow => morrow::check::permissions(&item.source, &libraries),
+                },
                 warnings: problems.len().saturating_sub(errors),
                 item: item.clone(),
             }
@@ -400,6 +436,7 @@ mod tests {
             updated_at: 0,
             hook_token: "secret-token".to_owned(),
             kind: kind.to_owned(),
+            language: Language::Lua,
             settings: Vec::new(),
         }
     }
@@ -414,8 +451,14 @@ mod tests {
             local dynamic = sideporch.secret(name)
             local not_it = my_require("x")
         "#;
-        assert_eq!(secrets_used(source), ["GITHUB_TOKEN", "SLACK"]);
-        assert_eq!(libraries_required(source), ["github_api", "util"]);
+        assert_eq!(
+            secrets_used(Language::Lua, source),
+            ["GITHUB_TOKEN", "SLACK"]
+        );
+        assert_eq!(
+            libraries_required(Language::Lua, source),
+            ["github_api", "util"]
+        );
     }
 
     #[test]

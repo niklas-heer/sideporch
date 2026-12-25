@@ -5,12 +5,15 @@
 "use strict";
 
 (() => {
-  const textarea = document.querySelector("textarea[data-lua-editor]");
+  const textarea = document.querySelector("textarea[data-code-editor]");
   const form = document.getElementById("automation-form");
   if (!textarea || !form) return;
 
-  const INDENT = "  ";
-  const api = JSON.parse(document.getElementById("lua-api")?.textContent || "[]");
+  const language = form.dataset.language === "morrow" ? "morrow" : "lua";
+  const isMorrow = language === "morrow";
+  const INDENT = isMorrow ? "    " : "  ";
+  const COMMENT = isMorrow ? "//" : "--";
+  const api = JSON.parse(document.getElementById("editor-api")?.textContent || "[]");
   const automationId = form.dataset.automationId ? Number(form.dataset.automationId) : null;
   const isLibrary = form.dataset.kind === "library";
   const nameInput = document.getElementById("automation-name");
@@ -54,8 +57,58 @@
     "assert error getmetatable ipairs next pairs pcall print rawequal rawget rawlen rawset select setmetatable tonumber tostring type xpcall warn string table math utf8 coroutine self".split(" "),
   );
 
-  // Splits Lua source into [start, end, class] tokens; plain text is skipped.
-  function tokenize(text) {
+  // Splits a source into [start, end, class] tokens; plain text is skipped.
+  const tokenize = (text, written) => (written === "morrow" ? tokenizeMorrow(text) : tokenizeLua(text));
+
+  const MORROW_KEYWORDS = new Set(
+    "as assert assert_eq assume break const continue else ensures enum extern false fn for if impl import in let match mock mut pub pure record requires return self test true type uses where while".split(" "),
+  );
+
+  function tokenizeMorrow(text) {
+    const tokens = [];
+    let afterSideporch = false;
+    const rules = [
+      [/\/\/[^\n]*/y, "tok-c"],
+      [/r#+"[^]*?"#+/y, "tok-s"],
+      [/[fb]?"(?:\\[^]|[^"\\])*"?/y, "tok-s"],
+      [/b'(?:\\[^]|[^'\\\n])*'?/y, "tok-s"],
+      [/0[xob][0-9a-fA-F_]+|\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d+)?/y, "tok-n"],
+      [/[A-Za-z_]\w*/y, "word"],
+    ];
+    let i = 0;
+    while (i < text.length) {
+      let matched = "";
+      let kind = "";
+      for (const [pattern, name] of rules) {
+        pattern.lastIndex = i;
+        const found = pattern.exec(text);
+        if (found) {
+          matched = found[0];
+          kind = name;
+          break;
+        }
+      }
+      if (!matched) {
+        if (text[i] !== "." && text[i] !== ":") afterSideporch = false;
+        i += 1;
+        continue;
+      }
+      const end = i + matched.length;
+      if (kind === "word") {
+        if (matched === "sideporch" || afterSideporch) kind = "tok-api";
+        else if (MORROW_KEYWORDS.has(matched)) kind = "tok-k";
+        else if (/^[A-Z]/.test(matched)) kind = "tok-b";
+        else if (text[end] === "(") kind = "tok-f";
+        else kind = "";
+        afterSideporch = (matched === "sideporch" || afterSideporch) && /^(\.|::)/.test(text.slice(end, end + 2));
+      } else afterSideporch = false;
+      if (kind) tokens.push([i, end, kind]);
+      i = end;
+    }
+    return tokens;
+  }
+
+  function tokenizeLua(text) {
     const tokens = [];
     const length = text.length;
     let i = 0;
@@ -126,8 +179,8 @@
     value.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 
   // HTML for the highlight layer: tokens plus wavy lint underlines.
-  function render(text, diagnostics) {
-    const tokens = tokenize(text);
+  function render(text, diagnostics, written = language) {
+    const tokens = tokenize(text, written);
     const marks = diagnostics.map((d) => {
       let end = Math.max(d.end, d.start + 1);
       if (d.start >= text.length) end = d.start;
@@ -155,6 +208,7 @@
   }
 
   let diagnostics = [];
+  let checkedSource = "";
 
   function paint() {
     const text = textarea.value;
@@ -219,8 +273,9 @@
     const round = ++lintRound;
     const source = textarea.value;
     try {
-      const result = await postJson("/automations/lint", { source });
+      const result = await postJson("/automations/lint", { source, language });
       if (round !== lintRound) return;
+      checkedSource = source;
       showDiagnostics(result.diagnostics);
     } catch (error) {
       if (round === lintRound) setStatus(`Could not check the script: ${error.message}`);
@@ -253,6 +308,16 @@
         button.title = d.code;
         button.addEventListener("click", () => jumpTo(d.start, d.end));
         item.append(button);
+        if (d.fix) {
+          const fix = document.createElement("button");
+          fix.type = "button";
+          fix.className = "problem-fix";
+          fix.textContent = "Fix";
+          fix.title = d.fix.title;
+          fix.setAttribute("aria-label", `Fix: ${d.fix.title}`);
+          fix.addEventListener("click", () => applyFix(d.fix));
+          item.append(fix);
+        }
         return item;
       }),
     );
@@ -277,6 +342,20 @@
     const caret = textarea.selectionStart;
     replaceRange(0, textarea.value.length, text);
     textarea.setSelectionRange(Math.min(caret, text.length), Math.min(caret, text.length));
+  }
+
+  // Applies a compiler's fix, last edit first so earlier offsets still fit.
+  // The fix belongs to the source that was checked, so an edited script is
+  // checked again instead.
+  function applyFix(fix) {
+    if (textarea.value !== checkedSource) {
+      lint();
+      return;
+    }
+    for (const edit of [...fix.edits].sort((a, b) => b.start - a.start)) {
+      replaceRange(edit.start, edit.end, edit.text);
+    }
+    lint();
   }
 
   function lineStart(text, at) {
@@ -334,20 +413,21 @@
     const toBreak = text.indexOf("\n", end > start && text[end - 1] === "\n" ? end - 1 : end);
     const to = toBreak === -1 ? text.length : toBreak;
     const lines = text.slice(from, to).split("\n");
-    const commented = lines.filter((line) => line.trim()).every((line) => /^\s*--/.test(line));
+    const commented = lines.filter((line) => line.trim()).every((line) => line.trimStart().startsWith(COMMENT));
     const replacement = lines
       .map((line) => {
         if (!line.trim()) return line;
-        if (commented) return line.replace(/^(\s*)-- ?/, "$1");
+        if (commented) return line.replace(isMorrow ? /^(\s*)\/\/ ?/ : /^(\s*)-- ?/, "$1");
         const indent = /^\s*/.exec(line)[0];
-        return `${indent}-- ${line.slice(indent.length)}`;
+        return `${indent}${COMMENT} ${line.slice(indent.length)}`;
       })
       .join("\n");
     replaceRange(from, to, replacement);
     textarea.setSelectionRange(from, from + replacement.length);
   }
 
-  const OPENS = /(\bthen|\bdo|\belse|\brepeat|\bfunction\s*[\w.:]*\s*\([^)]*\)|[{(])\s*(--.*)?$/;
+  const CLOSES = isMorrow ? /^( +)([}\])])$/ : /^( +)(end|else|elseif|until|\})$/;
+  const OPENS = isMorrow ? /[{(\[]\s*(\/\/.*)?$/ : /(\bthen|\bdo|\belse|\brepeat|\bfunction\s*[\w.:]*\s*\([^)]*\)|[{(])\s*(--.*)?$/;
 
   // Moves a closing word back one level once it is typed at a line's start:
   // below a block's body, or right below the line that opened the block.
@@ -357,7 +437,7 @@
     const text = textarea.value;
     const caret = textarea.selectionStart;
     const from = lineStart(text, caret);
-    const match = /^( +)(end|else|elseif|until|\})$/.exec(text.slice(from, caret));
+    const match = CLOSES.exec(text.slice(from, caret));
     if (!match || /\w/.test(text[caret] || "")) return;
     const indent = match[1].length;
     const previous = text.slice(0, Math.max(0, from - 1)).split("\n").reverse().find((line) => line.trim());
@@ -380,13 +460,28 @@
     const indent = /^\s*/.exec(before)[0];
     const opens = OPENS.test(before);
     const after = text.slice(start, text.indexOf("\n", start) === -1 ? text.length : text.indexOf("\n", start));
-    if (opens && /^\s*[)}]/.test(after)) {
+    if (opens && /^\s*[)}\]]/.test(after)) {
       replaceRange(start, textarea.selectionEnd, `\n${indent}${INDENT}\n${indent}`);
       const caret = start + 1 + indent.length + INDENT.length;
       textarea.setSelectionRange(caret, caret);
       return;
     }
-    replaceRange(start, textarea.selectionEnd, `\n${indent}${opens ? INDENT : ""}`);
+    // A block that nothing closes yet gets its closing brace too.
+    const closing = isMorrow && after.trim() === "" && /\{\s*$/.test(before) && openBraces(text) > 0;
+    replaceRange(start, textarea.selectionEnd, `\n${indent}${opens ? INDENT : ""}${closing ? `\n${indent}}` : ""}`);
+    if (closing) {
+      const caret = start + 1 + indent.length + INDENT.length;
+      textarea.setSelectionRange(caret, caret);
+    }
+  }
+
+  // How many braces are still open, leaving out strings and comments.
+  function openBraces(text) {
+    let code = text;
+    for (const [start, end, kind] of tokenize(text, language).reverse()) {
+      if (kind === "tok-s" || kind === "tok-c") code = code.slice(0, start) + code.slice(end);
+    }
+    return code.split("{").length - code.split("}").length;
   }
 
   // --- Completions ---------------------------------------------------------
@@ -399,17 +494,27 @@
     const text = textarea.value;
     const caret = textarea.selectionStart;
     const match = /sideporch\.((?:json\.)?[A-Za-z_]*)$/.exec(text.slice(Math.max(0, caret - 64), caret));
-    if (!match) return null;
-    return { typed: match[1], start: caret - match[1].length };
+    if (match) return { typed: match[1], start: caret - match[1].length, handlers: false };
+    if (!isMorrow) return null;
+    // A line that starts a declaration can become a whole handler.
+    const line = /^((?:pub )?(?:pure )?(?:fn )?)([a-z_]*)$/.exec(text.slice(lineStart(text, caret), caret));
+    return line && { typed: line[2], start: caret - line[0].length, handlers: true };
   }
 
   function updateCompletions(force = false) {
     const context = completionContext();
-    if (!context || (!force && context.typed === "" && !/\.$/.test(textarea.value.slice(0, textarea.selectionStart)))) {
+    const start = textarea.value.slice(0, textarea.selectionStart);
+    if (!context || (!force && (context.handlers ? context.typed.length < 2 : context.typed === "" && !start.endsWith(".")))) {
       closeCompletions();
       return;
     }
-    choices = api.filter((entry) => entry.name.startsWith(context.typed));
+    choices = api.filter(
+      (entry) =>
+        (entry.kind === "handler") === context.handlers &&
+        entry.name.startsWith(context.typed) &&
+        // Each handler can exist only once.
+        !(context.handlers && new RegExp(`\\bfn ${entry.name}\\(`).test(textarea.value)),
+    );
     if (choices.length === 0 || (choices.length === 1 && choices[0].name === context.typed)) {
       closeCompletions();
       return;
@@ -422,7 +527,12 @@
         item.id = `completion-${index}`;
         item.setAttribute("role", "option");
         const signature = document.createElement("code");
-        signature.textContent = entry.signature.replace(/^sideporch\./, "");
+        // Records show their name here; the reference below lists the fields.
+        signature.textContent = entry.signature
+          .split("\n")[0]
+          .replace(/ \{$/, "")
+          .replace(/^sideporch\./, "")
+          .replace(/^pub (extern fn )?/, "");
         const doc = document.createElement("span");
         doc.textContent = entry.doc.replace(/`/g, "");
         item.append(signature, doc);
@@ -575,7 +685,7 @@
   async function format() {
     setStatus("Formatting…");
     try {
-      const result = await postJson("/automations/format", { source: textarea.value });
+      const result = await postJson("/automations/format", { source: textarea.value, language });
       if (result.source !== null && result.source !== undefined) {
         replaceAll(result.source);
         await lint();
@@ -650,6 +760,7 @@
     try {
       const report = await postJson("/automations/test", {
         source: textarea.value,
+        language,
         name: nameInput?.value || "",
         automation_id: automationId,
         trigger,
@@ -663,8 +774,10 @@
         ...triggers.commands.map((command) => `/${command.name}`),
         ...(triggers.webhook ? ["a webhook"] : []),
       ];
-      const cost =
-        report.instructions < 1000
+      const passed = report.tests.filter((test) => test.passed).length;
+      const cost = isMorrow
+        ? `${report.instructions.toLocaleString()} units of fuel`
+        : report.instructions < 1000
           ? "under 1,000 instructions"
           : `about ${report.instructions.toLocaleString()} instructions`;
       parts.push(
@@ -673,13 +786,17 @@
           `test-summary ${report.ok ? "is-ok" : "is-error"}`,
           report.ok
             ? `✓ Ran ${report.called} ${report.called === 1 ? "handler" : "handlers"} in ${report.duration}`
-            : "✗ The script failed",
+            : report.error
+              ? "✗ The script failed"
+              : `✗ ${report.tests.length - passed} of the script's own tests failed`,
         ),
       );
       const handlerText = isLibrary
         ? report.exports.length
           ? `Exports ${report.exports.join(", ")}`
-          : "Exports nothing: return a table from the library"
+          : isMorrow
+            ? "Exports nothing: make a function `pub`"
+            : "Exports nothing: return a table from the library"
         : registered.length
           ? `Listens to ${registered.join("; ")}`
           : "Listens to nothing";
@@ -698,6 +815,15 @@
         parts.push(element("p", "test-meta", "Private answer to the person who ran the command"), element("pre", "test-log", text));
       }
       if (report.error) parts.push(errorLine(report.error));
+      if (report.tests.length) {
+        const list = element("ul", "test-results");
+        for (const test of report.tests) {
+          const item = element("li", test.passed ? "is-ok" : "is-error", `${test.passed ? "✓" : "✗"} ${test.name}`);
+          if (test.error) item.append(errorLine(test.error));
+          list.append(item);
+        }
+        parts.push(element("p", "test-meta", `The script's own tests: ${passed} of ${report.tests.length} passed`), list);
+      }
       if (report.response) {
         const response = element("pre", "test-log");
         response.textContent = `HTTP ${report.response.status} ${report.response.content_type}\n\n${report.response.body}`;
@@ -731,6 +857,7 @@
       const draft = await postJson("/automations/ai", {
         prompt: aiForm.elements.prompt.value,
         source: textarea.value,
+        language,
         name: nameInput?.value || "",
         kind: form.dataset.kind,
         automation_id: automationId,
@@ -778,8 +905,8 @@
   });
 
   // Saved versions and other script listings get the same highlighting.
-  for (const block of document.querySelectorAll("pre[data-lua]")) {
-    block.innerHTML = render(block.textContent, []).replace(/\n $/, "");
+  for (const block of document.querySelectorAll("pre[data-code]")) {
+    block.innerHTML = render(block.textContent, [], block.dataset.code).replace(/\n $/, "");
   }
 
   paint();

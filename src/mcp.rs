@@ -24,10 +24,12 @@ use serde_json::{Value, json};
 use crate::{
     AppState,
     auth::hash_token,
-    automations::{self, KIND_AUTOMATION, KIND_LIBRARY, TestTrigger, api, cron::Cron, tooling},
+    automations::{
+        self, KIND_AUTOMATION, KIND_LIBRARY, Language, TestTrigger, api, cron::Cron, tooling,
+    },
     error::{AppError, AppResult},
     now_ms,
-    routes::{Change, apply_change, base_url, restore_version, run_test, sharing},
+    routes::{Change, apply_change, base_url, restore_version, run_lint, run_test, sharing},
     secrets, store,
 };
 
@@ -92,8 +94,8 @@ pub async fn endpoint(State(state): State<AppState>, headers: HeaderMap, body: B
             "uriTemplate": AUTOMATION_URI_TEMPLATE,
             "name": "automation",
             "title": "Automation script",
-            "description": "The Lua source of an automation or library",
-            "mimeType": "text/x-lua",
+            "description": "The source of an automation or library, in Lua or Morrow",
+            "mimeType": "text/plain",
         }] })),
         "resources/read" => read_resource(&context, &params).await,
         "prompts/list" => Ok(json!({ "prompts": [{
@@ -140,11 +142,14 @@ fn rpc_error(id: &Value, code: i64, message: &str) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
 }
 
-const INSTRUCTIONS: &str = "This server builds and runs automations in a Sideporch team chat: Lua scripts that react to \
+const INSTRUCTIONS: &str = "This server builds and runs automations in a Sideporch team chat: scripts in Lua or Morrow that react to \
 messages, reactions, new members and channels, answer slash commands and webhooks, run on cron schedules, call HTTP APIs, \
-and read encrypted secrets. Libraries (kind \"library\") hold shared code that automations load with require(\"name\").\n\n\
-Work like a developer: read get_api_reference first; check list_channels, list_automations and list_secrets for context; \
-write the script, then lint_lua and test_automation it (tests change nothing in Sideporch) before save_automation. \
+and read encrypted secrets. Libraries (kind \"library\") hold shared code that automations in the same language load with require(\"name\") in Lua or `import name` in Morrow.\n\n\
+Lua is the default. Morrow is a small typed language made for scripts like these: its compiler finds mistakes before a script runs, \
+scripts carry their own tests, and Sideporch shows what each one may do. Prefer it when the person asks for Morrow, tests or \
+type checks; otherwise follow the language their automations already use.\n\n\
+Work like a developer: read get_api_reference for the language you use; check list_channels, list_automations and list_secrets for context; \
+write the script, then lint_script and test_automation it (tests change nothing in Sideporch) before save_automation. \
 New automations start switched off; ask the person before passing enabled: true. Use list_runs to see what a live \
 automation did, and run_automation to fire it for real. Never put secret values in scripts: store them with set_secret \
 and read them with sideporch.secret(\"NAME\").";
@@ -219,6 +224,7 @@ fn trigger_schema() -> Value {
 /// Schemas several tools share.
 struct Schemas {
     source: Value,
+    language: Value,
     id: Value,
     version: Value,
     nothing: Value,
@@ -227,14 +233,23 @@ struct Schemas {
 }
 
 fn tools() -> Vec<Value> {
-    let source = json!({ "type": "string", "description": "The Lua script" });
+    let source = json!({ "type": "string", "description": "The script" });
+    let language = json!({
+        "type": "string",
+        "enum": Language::ALL.map(Language::key),
+        "description": "The language of the script; default lua",
+    });
     let id = json!({ "type": "integer", "description": "The automation's or library's id" });
     let schemas = Schemas {
         by_id: object(&json!({ "id": id }), &["id"]),
-        by_source: object(&json!({ "source": source }), &["source"]),
+        by_source: object(
+            &json!({ "source": source, "language": language }),
+            &["source"],
+        ),
         nothing: object(&json!({}), &[]),
         version: json!({ "type": "integer", "description": "A version id from list_versions" }),
         source,
+        language,
         id,
     };
     let mut all = context_tools(&schemas);
@@ -251,8 +266,8 @@ fn context_tools(schemas: &Schemas) -> Vec<Value> {
         tool(
             "get_api_reference",
             "Automation API reference",
-            "The complete Lua API: triggers, filters, actions, HTTP, secrets, storage, JSON, limits and every event table's fields.",
-            &schemas.nothing,
+            "How to write scripts in one language: every trigger, action, HTTP, secrets, storage and the limits. For morrow it also explains the language, which few models know well, so read it before writing any.",
+            &object(&json!({ "language": schemas.language }), &[]),
             Effect::Reads,
         ),
         tool(
@@ -316,13 +331,14 @@ fn automation_tools(schemas: &Schemas) -> Vec<Value> {
         tool(
             "save_automation",
             "Create or update an automation or library",
-            "Creates (without id) or updates (with id) a script. Refuses scripts with lint errors. kind is `automation` (default) or `library` and only applies when creating; library names are Lua module names such as github_api. New automations start switched off unless enabled is true; updates keep the switch unless enabled is given. Every save is kept in the history and restarts the automations.",
+            "Creates (without id) or updates (with id) a script. Refuses scripts with lint errors. kind is `automation` (default) or `library` and only applies when creating, as does language; library names are lowercase, such as github_api. New automations start switched off unless enabled is true; updates keep the switch unless enabled is given. Every save is kept in the history and restarts the automations.",
             &object(
                 &json!({
                     "id": schemas.id,
                     "name": { "type": "string", "description": "Shown as the author of its posts; up to 80 characters" },
                     "source": schemas.source,
                     "kind": { "type": "string", "enum": [KIND_AUTOMATION, KIND_LIBRARY] },
+                    "language": schemas.language,
                     "enabled": { "type": "boolean", "description": "Whether the automation runs" }
                 }),
                 &["name", "source"],
@@ -393,7 +409,7 @@ fn sharing_tools() -> Vec<Value> {
         tool(
             "export_automations",
             "Export automations",
-            "The file Automations → Export downloads: the chosen automations, or everything when ids is empty, with every library they require. It holds scripts and the names of the secrets they read, never secret values, saved data, run logs or webhook URLs. Format: { format: \"sideporch-automations\", version: 1, items: [{ kind, name, source, secrets, requires }] }.",
+            "The file Automations → Export downloads: the chosen automations, or everything when ids is empty, with every library they require. It holds scripts and the names of the secrets they read, never secret values, saved data, run logs or webhook URLs. Format: { format: \"sideporch-automations\", version: 1, items: [{ kind, name, source, secrets, requires }] }; files with Morrow scripts are version 2 and give each of them a language.",
             &object(
                 &json!({ "ids": { "type": "array", "items": { "type": "integer" }, "description": "Automations and libraries to export; empty or left out for all" } }),
                 &[],
@@ -427,25 +443,25 @@ fn sharing_tools() -> Vec<Value> {
 fn dev_tools(schemas: &Schemas) -> Vec<Value> {
     vec![
         tool(
-            "lint_lua",
+            "lint_script",
             "Lint a script",
-            "Syntax errors and lint findings with line and column. Knows the sandbox and the sideporch API.",
+            "Errors and warnings with line and column. Knows the sandbox and the sideporch API; for Morrow this is the compiler, which also checks types and imported libraries.",
             &schemas.by_source,
             Effect::Reads,
         ),
         tool(
-            "format_lua",
+            "format_script",
             "Format a script",
-            "The script formatted in Sideporch's style (StyLua, two-space indentation).",
+            "The script in its language's usual layout.",
             &schemas.by_source,
             Effect::Reads,
         ),
         tool(
             "test_automation",
             "Test a script",
-            "Runs a script in a fresh sandbox against a simulated event and returns what it printed, the posts, reactions and private answers it would make, what it listens to, and any error. Nothing in Sideporch changes. HTTP requests are only made when http is true, because they reach the outside world. Pass schemas.source, or id to test a saved script with its saved data.",
+            "Runs a script in a fresh sandbox against a simulated event and returns what it printed, the posts, reactions and private answers it would make, what it listens to, the results of a Morrow script's own tests, and any error. Nothing in Sideporch changes. HTTP requests are only made when http is true, because they reach the outside world. Pass source (with its language), or id to test a saved script with its saved data.",
             &object(
-                &json!({ "source": schemas.source, "id": schemas.id, "trigger": trigger_schema(), "http": { "type": "boolean", "description": "Make real HTTP requests; default false" } }),
+                &json!({ "source": schemas.source, "language": schemas.language, "id": schemas.id, "trigger": trigger_schema(), "http": { "type": "boolean", "description": "Make real HTTP requests; default false" } }),
                 &["trigger"],
             ),
             Effect::Reads,
@@ -597,7 +613,10 @@ async fn call_tool(context: &Context<'_>, params: &Value) -> ToolResult {
         .and_then(Value::as_str)
         .unwrap_or_default();
     match name {
-        "get_api_reference" => Ok(text(&Value::String(api::reference()))),
+        "get_api_reference" => {
+            let ReferenceArgs { language } = arguments(params)?;
+            Ok(text(&Value::String(language.reference())))
+        }
         "list_channels" | "read_messages" | "list_commands" | "explain_cron" | "get_settings" => {
             context_tool(context, name, params).await
         }
@@ -606,9 +625,9 @@ async fn call_tool(context: &Context<'_>, params: &Value) -> ToolResult {
         "save_automation" | "set_enabled" | "delete_automation" | "restore_version"
         | "rotate_webhook_url" | "set_data" | "set_secret" | "delete_secret"
         | "update_settings" => write_tool(context, name, params).await,
-        "lint_lua" | "format_lua" | "test_automation" | "run_automation" => {
-            dev_tool(context, name, params).await
-        }
+        // The names from before there was a second language still work.
+        "lint_script" | "lint_lua" | "format_script" | "format_lua" | "test_automation"
+        | "run_automation" => dev_tool(context, name, params).await,
         "export_automations" | "preview_import" | "import_automations" => {
             sharing_tool(context, name, params).await
         }
@@ -630,6 +649,14 @@ struct VersionArgs {
 #[derive(Deserialize)]
 struct SourceArgs {
     source: String,
+    #[serde(default)]
+    language: Language,
+}
+
+#[derive(Deserialize)]
+struct ReferenceArgs {
+    #[serde(default)]
+    language: Language,
 }
 
 #[derive(Deserialize)]
@@ -773,6 +800,8 @@ fn plan_json(index: usize, plan: &automations::bundle::Plan) -> Value {
         "index": index,
         "kind": plan.item.kind,
         "name": plan.item.name,
+        "language": plan.item.language,
+        "permissions": plan.permissions,
         "status": status,
         "existing_id": plan.existing,
         "secrets": plan.item.secrets,
@@ -863,6 +892,7 @@ fn automation_json(
         "id": automation.id,
         "name": automation.name,
         "kind": automation.kind,
+        "language": automation.language,
         "enabled": automation.enabled,
         "last_error": automation.last_error,
         "updated_at": timestamp(automation.updated_at),
@@ -876,7 +906,7 @@ fn automation_json(
         } else {
             fields.insert(
                 "require".to_owned(),
-                json!(format!("require(\"{}\")", automation.name)),
+                json!(automation.language.loads(&automation.name)),
             );
         }
         if let Some(triggers) = triggers {
@@ -1004,6 +1034,7 @@ struct SaveArgs {
     name: String,
     source: String,
     kind: Option<String>,
+    language: Option<Language>,
     enabled: Option<bool>,
 }
 
@@ -1054,6 +1085,7 @@ async fn write_tool(context: &Context<'_>, name: &str, params: &Value) -> ToolRe
                     source: automation.source,
                     enabled: Some(enabled),
                     kind: automation.kind,
+                    language: automation.language,
                     user_id: context.caller.user_id,
                     saved_with,
                 },
@@ -1161,8 +1193,24 @@ async fn secret(context: &Context<'_>, name: &str, args: SecretArgs) -> ToolResu
 
 async fn save(context: &Context<'_>, args: SaveArgs) -> ToolResult {
     check_size(&args.source)?;
-    let checked = args.source.clone();
-    let diagnostics = blocking(move || tooling::lint(&checked)).await?;
+    let language = match args.id {
+        Some(id) => {
+            context
+                .state
+                .db
+                .call(move |conn| store::automation(conn, id)?.ok_or(AppError::NotFound))
+                .await?
+                .language
+        }
+        None => args.language.unwrap_or_default(),
+    };
+    if args.language.is_some_and(|asked| asked != language) {
+        return Err(failed(format!(
+            "Not saved: this script is written in {}, and a script keeps its language. Create a new one instead.",
+            language.name()
+        )));
+    }
+    let diagnostics = run_lint(context.state, language, args.source.clone()).await?;
     if tooling::has_errors(&diagnostics) {
         let found: Vec<String> = diagnostics.iter().map(ToString::to_string).collect();
         return Err(failed(format!(
@@ -1178,6 +1226,7 @@ async fn save(context: &Context<'_>, args: SaveArgs) -> ToolResult {
             source: args.source,
             enabled: args.enabled,
             kind: args.kind.unwrap_or_else(|| KIND_AUTOMATION.to_owned()),
+            language,
             user_id: context.caller.user_id,
             saved_with: format!("MCP: {}", context.caller.token_name),
         },
@@ -1213,6 +1262,8 @@ async fn status(context: &Context<'_>, id: i64) -> ToolResult {
 #[derive(Deserialize)]
 struct TestArgs {
     source: Option<String>,
+    #[serde(default)]
+    language: Language,
     id: Option<i64>,
     trigger: TestTrigger,
     #[serde(default)]
@@ -1228,16 +1279,16 @@ struct RunArgs {
 async fn dev_tool(context: &Context<'_>, name: &str, params: &Value) -> ToolResult {
     let state = context.state;
     match name {
-        "lint_lua" => {
-            let SourceArgs { source } = arguments(params)?;
+        "lint_script" | "lint_lua" => {
+            let SourceArgs { source, language } = arguments(params)?;
             check_size(&source)?;
-            let diagnostics = blocking(move || tooling::lint(&source)).await?;
+            let diagnostics = run_lint(state, language, source).await?;
             Ok(text(&json!({ "diagnostics": diagnostics })))
         }
-        "format_lua" => {
-            let SourceArgs { source } = arguments(params)?;
+        "format_script" | "format_lua" => {
+            let SourceArgs { source, language } = arguments(params)?;
             check_size(&source)?;
-            match blocking(move || tooling::format(&source)).await? {
+            match blocking(move || tooling::format(language, &source)).await? {
                 Ok(formatted) => Ok(text(&Value::String(formatted))),
                 Err(diagnostics) => Err(failed(
                     diagnostics
@@ -1251,23 +1302,24 @@ async fn dev_tool(context: &Context<'_>, name: &str, params: &Value) -> ToolResu
         "test_automation" => {
             let TestArgs {
                 source,
+                language,
                 id,
                 trigger,
                 http,
             } = arguments(params)?;
-            let (name, source) = match (source, id) {
-                (Some(source), _) => (String::new(), source),
+            let (name, script) = match (source, id) {
+                (Some(source), _) => (String::new(), (language, source)),
                 (None, Some(id)) => {
                     let automation = state
                         .db
                         .call(move |conn| store::automation(conn, id)?.ok_or(AppError::NotFound))
                         .await?;
-                    (automation.name, automation.source)
+                    (automation.name, (automation.language, automation.source))
                 }
                 (None, None) => return Err(failed("Pass source or id.")),
             };
-            check_size(&source)?;
-            let report = run_test(state, id, name, source, trigger, http).await?;
+            check_size(&script.1)?;
+            let report = run_test(state, id, name, script, trigger, http).await?;
             Ok(text(&serde_json::to_value(report).unwrap_or_default()))
         }
         _ => {
@@ -1318,7 +1370,7 @@ async fn resources(context: &Context<'_>) -> Result<Value, (i64, String)> {
             "uri": format!("sideporch://automations/{}", automation.id),
             "name": automation.name,
             "title": format!("{} ({})", automation.name, automation.kind),
-            "mimeType": "text/x-lua",
+            "mimeType": automation.language.mime_type(),
         })
     }));
     Ok(json!({ "resources": resources }))
@@ -1346,7 +1398,9 @@ async fn read_resource(context: &Context<'_>, params: &Value) -> Result<Value, (
         .await
         .map_err(|error| (-32603, error.to_string()))?
         .ok_or_else(|| (-32002, format!("Resource not found: {uri}")))?;
-    Ok(json!({ "contents": [{ "uri": uri, "mimeType": "text/x-lua", "text": automation.source }] }))
+    Ok(
+        json!({ "contents": [{ "uri": uri, "mimeType": automation.language.mime_type(), "text": automation.source }] }),
+    )
 }
 
 fn prompt(params: &Value) -> Result<Value, (i64, String)> {
@@ -1363,8 +1417,8 @@ fn prompt(params: &Value) -> Result<Value, (i64, String)> {
             "role": "user",
             "content": { "type": "text", "text": format!(
                 "Write a Sideporch automation that does this: {task}\n\n\
-                Steps: read get_api_reference; look at list_channels, list_automations (reuse libraries) and list_secrets; \
-                write the script with a comment above each handler; run lint_lua and fix everything it reports; \
+                Steps: read get_api_reference for the language you use; look at list_channels, list_automations (reuse libraries) and list_secrets; \
+                write the script with a comment above each handler; run lint_script and fix everything it reports; \
                 try it with test_automation for each trigger it handles; then save it with save_automation, switched off, \
                 and tell me what it does, what to set up (secrets, channels, the webhook URL) and how to switch it on."
             )},

@@ -1,12 +1,12 @@
 //! One thread per running automation.
 //!
-//! A worker owns its script's Lua state and its own database connection.
+//! A worker owns its loaded script and its own database connection.
 //! It handles events, webhook requests, commands and timers one at a time,
 //! so a slow script (waiting for an HTTP response, say) delays only itself.
 //! Dropping the worker's job sender ends the thread after its current job.
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::BTreeMap,
     path::PathBuf,
     sync::{Arc, Mutex, mpsc},
     thread,
@@ -19,9 +19,12 @@ use tokio::sync::{mpsc as async_mpsc, oneshot};
 
 use super::{
     RunReport, TestTrigger,
+    engine::{
+        self, Action, Environment, Identity, Libraries, Outcome, Schedule, Script, Sink, Storage,
+        Triggers, WebhookResponse,
+    },
     events::{CommandCall, Event, WebhookRequest},
     http::Http,
-    sandbox::{self, Action, Environment, Identity, Outcome, Script, Sink, Storage, Triggers},
     settings,
 };
 use crate::{
@@ -32,7 +35,7 @@ use crate::{
 
 pub enum Job {
     Event(Arc<Event>),
-    Webhook(WebhookRequest, oneshot::Sender<sandbox::WebhookResponse>),
+    Webhook(WebhookRequest, oneshot::Sender<WebhookResponse>),
     Command(CommandCall, oneshot::Sender<CommandReply>),
     /// Runs the live script against a simulated event, for `run_automation`.
     Run(TestTrigger, oneshot::Sender<RunReport>),
@@ -50,7 +53,7 @@ pub struct CommandReply {
 pub struct Shared {
     pub db_path: PathBuf,
     pub actions: async_mpsc::UnboundedSender<Action>,
-    pub libraries: Arc<HashMap<String, String>>,
+    pub libraries: Arc<Libraries>,
     pub secrets: Arc<BTreeMap<String, String>>,
     pub http: Arc<Http>,
     pub timezone: TimeZone,
@@ -136,7 +139,7 @@ fn run(
         http: Some(Arc::clone(&shared.http)),
         timezone: shared.timezone.clone(),
     };
-    let (script, outcome) = sandbox::load(&environment, &automation.source);
+    let (script, outcome) = engine::load(&environment, automation.language, &automation.source);
     recorder.record("load", outcome, false);
     let Some(mut script) = script else {
         let _ = loaded.send(false);
@@ -156,7 +159,7 @@ fn run(
                 Duration::try_from(next.duration_since(Timestamp::now())).unwrap_or_default()
             });
         match jobs.recv_timeout(wait) {
-            Ok(job) => handle(&script, job, &mut recorder),
+            Ok(job) => handle(&mut script, job, &mut recorder),
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => return,
         }
@@ -164,21 +167,17 @@ fn run(
     }
 }
 
-fn handle(script: &Script, job: Job, recorder: &mut Recorder) {
+fn handle(script: &mut Script, job: Job, recorder: &mut Recorder) {
     match job {
         Job::Event(event) => {
-            for outcome in sandbox::dispatch(script, &event) {
+            for outcome in script.dispatch(&event) {
                 recorder.record(event.kind().name(), outcome, false);
             }
         }
         Job::Webhook(request, respond) => {
-            let response = match &script.webhook {
-                None => {
-                    sandbox::WebhookResponse::text(404, "This automation has no webhook handler.")
-                }
-                Some(handler) => {
-                    let (mut outcome, response) =
-                        sandbox::call_webhook(&script.lua, handler, &request);
+            let response = match script.webhook(&request) {
+                None => WebhookResponse::text(404, "This automation has no webhook handler."),
+                Some((mut outcome, response)) => {
                     let path = if request.path.is_empty() {
                         "/"
                     } else {
@@ -186,16 +185,14 @@ fn handle(script: &Script, job: Job, recorder: &mut Recorder) {
                     };
                     outcome.log.insert(0, format!("{} {path}", request.method));
                     recorder.record("webhook", outcome, true);
-                    response.unwrap_or_else(|| {
-                        sandbox::WebhookResponse::text(500, "The automation failed.")
-                    })
+                    response.unwrap_or_else(|| WebhookResponse::text(500, "The automation failed."))
                 }
             };
             // The caller may have timed out.
             let _ = respond.send(response);
         }
         Job::Command(command, respond) => {
-            let reply = match sandbox::run_command(script, &command) {
+            let reply = match script.command(&command) {
                 Some(mut outcome) => {
                     outcome.log.insert(
                         0,
@@ -238,16 +235,18 @@ fn handle(script: &Script, job: Job, recorder: &mut Recorder) {
 fn fire_timers(script: &mut Script, recorder: &mut Recorder, triggers: &Arc<Mutex<Triggers>>) {
     let now = Timestamp::now();
     let mut fired = false;
-    for timer in &mut script.timers {
+    for index in 0..script.timers.len() {
+        let Some(timer) = script.timers.get_mut(index) else {
+            break;
+        };
         if timer.next.is_some_and(|next| next <= now) {
             fired = true;
             timer.next = timer.schedule.next_after(now);
-            let outcome = sandbox::call(&script.lua, &timer.callback, ());
             let trigger = match timer.schedule {
-                sandbox::Schedule::Every(_) => "timer",
-                sandbox::Schedule::Cron(..) => "cron",
+                Schedule::Every(_) => "timer",
+                Schedule::Cron(..) => "cron",
             };
-            recorder.record(trigger, outcome, false);
+            recorder.record(trigger, script.fire(index), false);
         }
     }
     if fired && let Ok(mut shown) = triggers.lock() {

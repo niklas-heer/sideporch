@@ -1,7 +1,7 @@
 +++
 title = "Sharing automations"
 description = "Export automations with the libraries they need, and import them on another server after a preview."
-weight = 6
+weight = 7
 +++
 
 Automations travel between servers as files. Export the ones you want to share, send the file or post it somewhere, and import it on another server. Importing always shows what the file holds first, and adds everything switched off. New in 0.6.0.
@@ -14,7 +14,7 @@ On the Automations page, tick the automations and libraries you want to share an
 
 Your browser downloads a file named after the automation, like `deploy-approvals.sideporch.json`, or `automations.sideporch.json` for several. It holds:
 
-- each automation's and library's **name** and **script**,
+- each automation's and library's **name**, **language** and **script**,
 - every **library** the automations `require`, even when you didn't tick it, including libraries those libraries need,
 - the **names of the secrets** each script reads with `sideporch.secret`, so whoever imports it knows what to set up.
 
@@ -30,6 +30,7 @@ The preview lists every automation and library in the file:
 
 - **New**, or that this server **already has one with this name**, or that it's **already here, unchanged**.
 - The **secrets** it reads, marked when this server doesn't have them yet, and the **libraries** it loads, marked when they're neither here nor in the file.
+- What a Morrow script **may do**, such as post messages or read secrets.
 - What the **linter** found, and the script itself under **Read the script**.
 
 Choose what to do with each:
@@ -41,7 +42,7 @@ Choose what to do with each:
 | **Replace** | Overwrites the existing one's script, and switches it off. Its webhook URL, data and history stay; the old script is one click away in its history. |
 | **Skip** | Leaves it out. |
 
-Libraries can only be imported, replaced or skipped: automations find them by name, so a copy under another name wouldn't be used.
+Libraries can only be imported, replaced or skipped: automations find them by name, so a copy under another name wouldn't be used. **Replace** is offered only when both are in the same language.
 
 Press **Import**. The Automations page says how many were added.
 
@@ -109,9 +110,10 @@ The file is JSON, readable in any text editor:
 }
 ```
 
-- `format` and `version` identify the file. A server refuses other formats, and files from a newer version it doesn't understand yet, with a note to update Sideporch.
+- `format` and `version` identify the file. A server refuses other formats, and files from a newer version it doesn't understand yet, with a note to update Sideporch. Version 2, from Sideporch 0.8.0, adds `language`; a file with only Lua scripts is still written as version 1, so older servers can read it.
 - `sideporch` is the version that exported it.
 - `kind` is `automation` or `library`.
+- `language` is `morrow` for Morrow scripts, and left out for Lua.
 - `secrets` and `requires` are informational: on import, Sideporch reads them from the script again rather than trusting the file.
 - Optional `description`, `author`, `license` and `homepage` fields, on the file or on an item, describe what's shared. Sideporch shows descriptions in the preview.
 - Optional `settings` on an item declare values an admin fills in on the automation's page (see [settings](#settings)). Older servers ignore them.

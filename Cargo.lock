@@ -1070,7 +1070,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2231,6 +2231,74 @@ dependencies = [
 ]
 
 [[package]]
+name = "morrow-bytecode"
+version = "1.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "89318f433b2113acf8604a83e25a035dd8880149ecc862ac208deefe6842839b"
+dependencies = [
+ "morrow-core",
+]
+
+[[package]]
+name = "morrow-compiler"
+version = "1.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4f12637148da259facf8df01da6450fc598867ee1cfa686f7f8d8ee8f051ed75"
+dependencies = [
+ "morrow-bytecode",
+ "morrow-core",
+ "morrow-syntax",
+]
+
+[[package]]
+name = "morrow-core"
+version = "1.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e899e8b6a586a1998fcaaa1638032fa8a6830b317f2a24279ffb7a85c19972b8"
+
+[[package]]
+name = "morrow-lang"
+version = "1.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "68e532da55aece5fcc9ab3b8cecfdff1a9f0d0e8d2da37d9706defbfdddafcb8"
+dependencies = [
+ "morrow-bytecode",
+ "morrow-compiler",
+ "morrow-core",
+ "morrow-std",
+ "morrow-syntax",
+ "morrow-vm",
+]
+
+[[package]]
+name = "morrow-std"
+version = "1.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cc618c3130af5c39756d0964cf23d3540b8bb16a13d5a4e561e2046ed156b7f9"
+dependencies = [
+ "morrow-core",
+]
+
+[[package]]
+name = "morrow-syntax"
+version = "1.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b8137762b2b0fc1081d7d2dd1cec92d5ed26433c07a9a1bf0bf64eab2348b4aa"
+dependencies = [
+ "morrow-core",
+]
+
+[[package]]
+name = "morrow-vm"
+version = "1.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d26b79d33b9d25b997c119205a0451551cd4b18ae41e3a3ce33945d95ccdf068"
+dependencies = [
+ "morrow-bytecode",
+ "morrow-core",
+]
+
+[[package]]
 name = "multer"
 version = "3.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2313,7 +2381,7 @@ version = "0.50.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7957b9740744892f114936ab4a57b3f487491bbeafaf8083688b16841a4240e5"
 dependencies = [
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3111,7 +3179,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3400,6 +3468,7 @@ dependencies = [
  "maud",
  "minisign-verify",
  "mlua",
+ "morrow-lang",
  "phosphor-svgs",
  "pulldown-cmark",
  "qrcode",
@@ -3714,7 +3783,7 @@ dependencies = [
  "getrandom 0.4.3",
  "once_cell",
  "rustix",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4612,7 +4681,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

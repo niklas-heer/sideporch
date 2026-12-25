@@ -22,7 +22,7 @@ An automation does nothing by itself. When it loads, it registers handlers: func
 | `channel_created` | A public channel is created | `channel`, `channel_id`, `user`, `username` |
 | `button` | Someone clicks a button this automation posted | see [buttons](#buttons) |
 
-The [API reference](@/docs/integrations/automations/api.md#tables) lists every field. Messages and reactions from automations never trigger handlers, so automations can't set each other off in a loop.
+The [Lua reference](@/docs/integrations/automations/api.md#tables) lists every field. Messages and reactions from automations never trigger handlers, so automations can't set each other off in a loop.
 
 ### Filters
 

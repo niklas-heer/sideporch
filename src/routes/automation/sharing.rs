@@ -333,6 +333,7 @@ pub async fn import(
             source: plan.item.source,
             enabled: Some(false),
             kind: plan.item.kind.clone(),
+            language: plan.item.language,
             user_id,
             saved_with: saved_with.to_owned(),
         };

@@ -13,6 +13,7 @@ bottom_footnotes = true
 insert_anchor_links = "heading"
 
 [markdown.highlighting]
+extra_grammars = ["syntaxes/morrow.json"]
 error_on_missing_language = true
 # Colours follow the reader's light or dark preference through light-dark().
 style = "inline"

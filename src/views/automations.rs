@@ -12,12 +12,27 @@ use crate::automations::settings::{self, Declaration};
 
 use crate::{
     automations::{
-        KIND_LIBRARY, Triggers, api,
+        KIND_LIBRARY, Language, Permission, Triggers, api,
         bundle::{Action, Bundle, Plan},
+        morrow,
     },
     icons::{self, icon},
     store::{Automation, AutomationRun, AutomationVersion},
 };
+
+/// What an import just added.
+fn imported_notice(count: usize) -> Markup {
+    html! {
+        p role="status" class="mb-5 rounded-lg bg-haint-2 px-3 py-2 text-sm text-floor dark:bg-floor-2 dark:text-haint-2" {
+            @if count == 0 {
+                "Nothing was imported."
+            } @else {
+                "Imported " (count) @if count == 1 { " script" } @else { " scripts" } ", switched off. "
+                "Open each automation, read what it does, add the secrets it needs, and switch it on."
+            }
+        }
+    }
+}
 
 pub fn list_page(
     shell: &Shell<'_>,
@@ -36,18 +51,11 @@ pub fn list_page(
         &html! {
             (super::settings::tabs("/automations"))
             p class="mb-5 text-muted dark:text-haint" {
-                "Lua scripts that react to messages, reactions, new members and channels, answer slash commands and webhooks, run on schedules, and call APIs. "
-                "Libraries hold code that automations share with " code { "require" } "."
+                "Scripts in Lua or Morrow that react to messages, reactions, new members and channels, answer slash commands and webhooks, run on schedules, and call APIs. "
+                "Libraries hold code that automations share."
             }
             @if let Some(count) = imported {
-                p role="status" class="mb-5 rounded-lg bg-haint-2 px-3 py-2 text-sm text-floor dark:bg-floor-2 dark:text-haint-2" {
-                    @if count == 0 {
-                        "Nothing was imported."
-                    } @else {
-                        "Imported " (count) @if count == 1 { " script" } @else { " scripts" } ", switched off. "
-                        "Open each automation, read what it does, add the secrets it needs, and switch it on."
-                    }
-                }
+                (imported_notice(count))
             }
             div class="mb-6 flex flex-wrap items-center gap-2" {
                 a href="/automations/new" class="btn" { (icon(icons::PLUS, "h-5 w-5")) "New automation" }
@@ -80,7 +88,10 @@ pub fn list_page(
                                 class="flex min-w-0 flex-1 items-start gap-3 card border border-transparent px-4 py-3 hover:border-accent" {
                                 (icon(icons::LIGHTNING, "mt-0.5 h-5 w-5 shrink-0 text-accent"))
                                 span class="min-w-0 flex-1" {
-                                    span class="block truncate font-semibold" { (automation.name) }
+                                    span class="flex min-w-0 items-center gap-2" {
+                                        span class="truncate font-semibold" { (automation.name) }
+                                        (language_badge(automation.language))
+                                    }
                                     @if let Some(triggers) = triggers.get(&automation.id) {
                                         (trigger_summary(triggers))
                                     }
@@ -114,7 +125,10 @@ pub fn list_page(
                                 class="flex min-w-0 flex-1 items-center gap-3 card border border-transparent px-4 py-3 hover:border-accent" {
                                 (icon(icons::BOOKS, "h-5 w-5 shrink-0 text-accent"))
                                 span class="min-w-0 flex-1" {
-                                    code class="block truncate font-mono font-semibold" { "require(\"" (library.name) "\")" }
+                                    span class="flex min-w-0 items-center gap-2" {
+                                        code class="truncate font-mono font-semibold" { (library.language.loads(&library.name)) }
+                                        (language_badge(library.language))
+                                    }
                                     span class="block text-xs text-muted dark:text-haint" { "Changed " (timestamp(library.updated_at)) }
                                 }
                             }
@@ -124,6 +138,31 @@ pub fn list_page(
             }
         },
     )
+}
+
+/// Names the language a script is written in.
+fn language_badge(language: Language) -> Markup {
+    html! {
+        span class="shrink-0 rounded border border-line px-1.5 text-xs text-muted dark:border-night-line dark:text-haint" { (language.name()) }
+    }
+}
+
+/// All a script can do, as a sentence.
+fn permission_summary(permissions: &[Permission]) -> Markup {
+    html! {
+        @if permissions.is_empty() {
+            "It only reads what happens in public channels."
+        } @else {
+            "It can "
+            @for (index, permission) in permissions.iter().enumerate() {
+                @if index > 0 {
+                    @if index == permissions.len().saturating_sub(1) { " and " } @else { ", " }
+                }
+                strong class="font-semibold" { (permission.describe()) }
+            }
+            ". Nothing else in Sideporch or outside is within its reach."
+        }
+    }
 }
 
 /// One line per kind of trigger: events, schedules, commands, webhook.
@@ -176,8 +215,11 @@ pub struct Editor<'a> {
     pub ai_ready: bool,
     /// A library holds shared code instead of running itself.
     pub library: bool,
+    pub language: Language,
     /// What the running script listens to.
     pub triggers: Option<&'a Triggers>,
+    /// What the saved script could do, if its language can tell.
+    pub permissions: Option<&'a [Permission]>,
     /// The settings the automation declares, and the values set for them.
     pub settings: Option<SettingsView<'a>>,
 }
@@ -193,7 +235,11 @@ pub fn editor_page(shell: &Shell<'_>, editor: &Editor<'_>) -> Markup {
         || "/automations".to_owned(),
         |id| format!("/automations/{id}"),
     );
-    let completions = api::completions().to_string().replace("</", "<\\/");
+    let completions = match editor.language {
+        Language::Lua => api::completions().to_string(),
+        Language::Morrow => serde_json::to_string(morrow::check::completions()).unwrap_or_default(),
+    }
+    .replace("</", "<\\/");
     wide_panel_page(
         "Automation",
         shell,
@@ -225,6 +271,13 @@ pub fn editor_page(shell: &Shell<'_>, editor: &Editor<'_>) -> Markup {
                             }
                         }
                     }
+                    @if let Some(permissions) = editor.permissions {
+                        section aria-labelledby="permissions-heading" class="card p-4" {
+                            h2 id="permissions-heading" class="font-bold" { "What it may do" }
+                            p class="mt-1 text-sm text-muted dark:text-haint" { (permission_summary(permissions)) }
+                            p class="mt-2 text-xs text-muted dark:text-haint" { "Worked out from the saved script and the libraries it uses, before it runs." }
+                        }
+                    }
                     (test_panel(editor.library))
                     (ai_panel(editor.ai_ready, shell.user.is_admin))
                 }
@@ -238,13 +291,13 @@ pub fn editor_page(shell: &Shell<'_>, editor: &Editor<'_>) -> Markup {
             @if editor.id.is_some() {
                 div class="max-w-3xl" {
                     (runs_section(editor.runs))
-                    (history_section(editor.id, editor.versions))
+                    (history_section(editor.id, editor.language, editor.versions))
                 }
             }
             div class="max-w-3xl" {
-                (reference_section())
+                (reference_section(editor.language))
             }
-            script type="application/json" id="lua-api" { (PreEscaped(completions)) }
+            script type="application/json" id="editor-api" { (PreEscaped(completions)) }
             script src={ "/assets/editor.js?v=" (ASSET_VERSION) } defer {}
         },
     )
@@ -253,7 +306,12 @@ pub fn editor_page(shell: &Shell<'_>, editor: &Editor<'_>) -> Markup {
 fn script_form(editor: &Editor<'_>, action: &str) -> Markup {
     html! {
         form id="automation-form" method="post" action=(action) data-automation-id=[editor.id]
-            data-kind=(if editor.library { KIND_LIBRARY } else { "automation" }) {
+            data-kind=(if editor.library { KIND_LIBRARY } else { "automation" })
+            data-language=(editor.language.key()) {
+            @if editor.id.is_none() {
+                input type="hidden" name="language" value=(editor.language.key());
+                (language_choice(editor))
+            }
             @if editor.library && editor.id.is_none() {
                 input type="hidden" name="kind" value=(KIND_LIBRARY);
             }
@@ -263,7 +321,7 @@ fn script_form(editor: &Editor<'_>, action: &str) -> Markup {
                     input id="automation-name" name="name" value=(editor.name) required maxlength="40"
                         pattern="[a-z][a-z0-9_]*" class="field font-mono" placeholder="github_api";
                     p class="mt-1 text-sm text-muted dark:text-haint" {
-                        "Automations load it with " code { "require(\"" (if editor.name.is_empty() { "name" } else { editor.name }) "\")" }
+                        "Automations load it with " code { (editor.language.loads(if editor.name.is_empty() { "name" } else { editor.name })) }
                         ". Use lowercase letters, digits and underscores."
                     }
                 } @else {
@@ -273,7 +331,7 @@ fn script_form(editor: &Editor<'_>, action: &str) -> Markup {
                 }
             }
             div class="mb-2 flex flex-wrap items-center gap-2" {
-                label for="automation-source" class="field-label mb-0 mr-auto" { "Lua script" }
+                label for="automation-source" class="field-label mb-0 mr-auto" { (editor.language.name()) " script" }
                 div data-editor-tools hidden class="flex flex-wrap items-center gap-2" {
                     span data-editor-status role="status" class="text-sm text-muted dark:text-haint" {}
                     button type="button" data-action="format" class="btn-quiet text-sm" title="Format (Shift+Alt+F)" {
@@ -289,7 +347,7 @@ fn script_form(editor: &Editor<'_>, action: &str) -> Markup {
             }
             div data-editor class="code-editor" {
                 textarea id="automation-source" name="source" rows="22" spellcheck="false" maxlength="100000"
-                    autocapitalize="off" autocomplete="off" data-lua-editor
+                    autocapitalize="off" autocomplete="off" data-code-editor
                     class="field font-mono text-sm leading-relaxed" { (editor.source) }
             }
             p data-editor-hint hidden class="mt-1 text-xs text-muted dark:text-haint" {
@@ -320,6 +378,32 @@ fn script_form(editor: &Editor<'_>, action: &str) -> Markup {
         @if let Some(id) = editor.id {
             form method="post" action={ "/automations/" (id) "/delete" } class="mb-10 mt-8" {
                 button type="submit" class="btn-quiet text-sm" { (icon(icons::TRASH, "h-4 w-4")) "Delete automation" }
+            }
+        }
+    }
+}
+
+/// Which language to write a new script in. Each is a link, because the
+/// editor starts with that language's example.
+fn language_choice(editor: &Editor<'_>) -> Markup {
+    let link = |language: Language| {
+        let kind = if editor.library { "&kind=library" } else { "" };
+        format!("/automations/new?language={}{kind}", language.key())
+    };
+    let about = |language: Language| match language {
+        Language::Lua => "Short and familiar. What most examples use.",
+        Language::Morrow => {
+            "Checked before it runs, with tests inside the script and a list of all it may do."
+        }
+    };
+    html! {
+        nav aria-label="Language" class="mb-5 grid gap-2 sm:grid-cols-2" {
+            @for language in Language::ALL {
+                a href=(link(language)) aria-current=[(language == editor.language).then_some("true")]
+                    class="block card border border-transparent px-3 py-2 hover:border-accent aria-[current=true]:border-accent aria-[current=true]:bg-haint-2 dark:aria-[current=true]:bg-floor-2" {
+                    span class="block font-semibold" { (language.name()) }
+                    span class="block text-sm text-muted dark:text-haint" { (about(language)) }
+                }
             }
         }
     }
@@ -538,7 +622,7 @@ fn runs_section(runs: &[AutomationRun]) -> Markup {
     )
 }
 
-fn history_section(id: Option<i64>, versions: &[AutomationVersion]) -> Markup {
+fn history_section(id: Option<i64>, language: Language, versions: &[AutomationVersion]) -> Markup {
     section(
         "History",
         "Every saved version of the script, newest first. Restoring one saves it as a new version.",
@@ -557,7 +641,7 @@ fn history_section(id: Option<i64>, versions: &[AutomationVersion]) -> Markup {
                                     span class="ml-auto rounded bg-haint-2 px-2 text-xs font-semibold text-floor dark:bg-floor-2 dark:text-haint-2" { "Current" }
                                 }
                             }
-                            pre data-lua class="code-preview mt-2 max-h-80" { (version.source) }
+                            pre data-code=(language.key()) class="code-preview mt-2 max-h-80" { (version.source) }
                             @if let (Some(id), true) = (id, index > 0) {
                                 form method="post" action={ "/automations/" (id) "/versions/" (version.id) "/restore" } class="mt-2" {
                                     button type="submit" class="btn-quiet text-sm" { (icon(icons::ARROW_COUNTER_CLOCKWISE, "h-4 w-4")) "Restore this version" }
@@ -571,7 +655,67 @@ fn history_section(id: Option<i64>, versions: &[AutomationVersion]) -> Markup {
     )
 }
 
-fn reference_section() -> Markup {
+fn reference_section(language: Language) -> Markup {
+    match language {
+        Language::Lua => lua_reference(),
+        Language::Morrow => morrow_reference(),
+    }
+}
+
+/// The functions Sideporch calls, and the ones scripts call.
+fn morrow_reference() -> Markup {
+    let of_kind = |wanted: &'static [&'static str]| {
+        morrow::check::completions()
+            .iter()
+            .filter(move |item| wanted.contains(&item.kind))
+    };
+    section(
+        "What scripts can do",
+        morrow::check::LIMITS,
+        &html! {
+            p class="mb-4 text-sm text-muted dark:text-haint" {
+                "New to Morrow? "
+                a href="https://sideporch.app/docs/integrations/automations/morrow/" class="underline" { "Write your first Morrow automation" }
+                "."
+            }
+            h3 class="mb-2 font-semibold" { "Functions Sideporch calls" }
+            dl class="space-y-3 text-sm" {
+                @for item in of_kind(&["handler"]) {
+                    (signature_row(item))
+                }
+            }
+            h3 class="mb-2 mt-6 font-semibold" { "Functions your script calls" }
+            dl class="space-y-3 text-sm" {
+                @for item in of_kind(&["function"]) {
+                    (signature_row(item))
+                }
+            }
+            h3 class="mb-2 mt-6 font-semibold" { "Records and choices" }
+            dl class="space-y-4 text-sm" {
+                @for item in of_kind(&["record", "enum"]) {
+                    div {
+                        dt { code class="font-mono font-semibold" { "sideporch." (item.name) } }
+                        dd class="mt-0.5 text-muted dark:text-haint" {
+                            (inline_code(&item.doc))
+                            pre data-code="morrow" class="code-preview mt-1" { (item.signature) }
+                        }
+                    }
+                }
+            }
+        },
+    )
+}
+
+fn signature_row(item: &morrow::check::Completion) -> Markup {
+    html! {
+        div {
+            dt { code class="font-mono font-semibold" { (item.signature) } }
+            dd class="mt-0.5 text-muted dark:text-haint" { (inline_code(&item.doc)) }
+        }
+    }
+}
+
+fn lua_reference() -> Markup {
     section(
         "What scripts can do",
         api::LIMITS,
@@ -666,6 +810,10 @@ fn plan_badge(plan: &Plan) -> Markup {
         (Some(_), true) => (
             "Already here, unchanged",
             "bg-screen text-muted dark:bg-night-2 dark:text-haint",
+        ),
+        (Some(_), false) if plan.other_language => (
+            "This server has one with this name in another language",
+            "bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200",
         ),
         (Some(_), false) => (
             if plan.item.is_library() {
@@ -829,6 +977,9 @@ pub fn import_preview(
                                             @if plan.missing_libraries.contains(name) { span class="text-red-700 dark:text-red-300" { " (missing)" } }
                                         }
                                     }
+                                }
+                                @if let Some(permissions) = &plan.permissions {
+                                    p class="mt-2 text-sm" { (permission_summary(permissions)) }
                                 }
                                 @if plan.errors > 0 || plan.warnings > 0 {
                                     p {
