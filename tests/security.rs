@@ -1229,6 +1229,22 @@ async fn live_updates_end_with_the_sign_in() {
     assert_eq!(closed_with(&mut late).await, Some(4401));
 }
 
+/// Another program, such as `sideporch reset-link`, can end sessions too;
+/// the server notices within half a minute.
+#[tokio::test]
+async fn live_updates_end_when_a_session_ends_elsewhere() {
+    let server = start().await;
+    let ada = admin(&server).await;
+    let bea = invite(&server, &ada, "Bea", "bea").await;
+    let bea_id = bea.user_id().await;
+    let (mut hers, mut adas) = (bea.live().await, ada.live().await);
+    let conn = rusqlite::Connection::open(server.data_dir().join("sideporch.db")).unwrap();
+    conn.execute("DELETE FROM sessions WHERE user_id = ?1", [bea_id])
+        .unwrap();
+    assert_eq!(hers.closed(Duration::from_secs(40)).await, Some(4401));
+    assert_eq!(adas.closed(Duration::from_millis(300)).await, None);
+}
+
 #[tokio::test]
 async fn another_sites_page_cannot_open_a_live_connection() {
     let server = start().await;

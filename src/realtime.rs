@@ -10,12 +10,12 @@
 //! are, so the sidebar can show it.
 //!
 //! A connection lasts as long as the sign-in it was opened with. The server
-//! checks the session whenever it ends one of that person's, and with every
-//! keepalive, since sessions also expire or are ended by `sideporch
-//! reset-link` in another process.
+//! checks the session whenever it ends one of that person's. It also checks
+//! all of them together every 25 seconds, since sessions expire or are ended
+//! by `sideporch reset-link` in another process.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, hash_map::Entry},
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -36,7 +36,7 @@ use crate::{
     AppState,
     access::ClientIp,
     auth::{self, AuthRejection, CurrentUser},
-    error::AppError,
+    error::{AppError, AppResult},
     store,
 };
 
@@ -150,6 +150,9 @@ enum Signal {
     SessionsEnded(i64),
 }
 
+/// A person, and the session they are signed in with.
+type SignIn = (i64, Vec<u8>);
+
 #[derive(Clone)]
 pub struct Hub {
     sender: broadcast::Sender<Arc<Signal>>,
@@ -159,6 +162,8 @@ pub struct Hub {
     /// What each connection of a person reads: the channel of a tab they
     /// are in right now, or nothing for a tab in the background.
     reading: Arc<Mutex<HashMap<i64, Vec<Option<i64>>>>>,
+    /// Whose session connections were opened with, and how many each has.
+    sessions: Arc<Mutex<HashMap<SignIn, usize>>>,
 }
 
 impl Default for Hub {
@@ -167,6 +172,7 @@ impl Default for Hub {
             sender: broadcast::channel(512).0,
             visible: Arc::default(),
             reading: Arc::default(),
+            sessions: Arc::default(),
         }
     }
 }
@@ -204,13 +210,26 @@ impl Hub {
         )
     }
 
-    fn connected(&self, user_id: i64) {
+    fn connected(&self, opened: &Opened) {
         if let Ok(mut reading) = self.reading.lock() {
-            reading.entry(user_id).or_default().push(None);
+            reading.entry(opened.user_id).or_default().push(None);
+        }
+        if let Ok(mut sessions) = self.sessions.lock() {
+            let count = sessions.entry(opened.sign_in()).or_default();
+            *count = count.saturating_add(1);
         }
     }
 
-    fn disconnected(&self, user_id: i64, read: Option<i64>) {
+    fn disconnected(&self, opened: &Opened, read: Option<i64>) {
+        let user_id = opened.user_id;
+        if let Ok(mut sessions) = self.sessions.lock()
+            && let Entry::Occupied(mut count) = sessions.entry(opened.sign_in())
+        {
+            *count.get_mut() = count.get().saturating_sub(1);
+            if *count.get() == 0 {
+                count.remove();
+            }
+        }
         if let Ok(mut reading) = self.reading.lock()
             && let Some(tabs) = reading.get_mut(&user_id)
         {
@@ -394,6 +413,59 @@ struct Opened {
     address: Option<std::net::IpAddr>,
 }
 
+impl Opened {
+    fn sign_in(&self) -> SignIn {
+        (self.user_id, self.session.clone())
+    }
+}
+
+/// How often the server looks for sessions that ended without it.
+const SESSIONS_EVERY: Duration = Duration::from_secs(25);
+
+/// Starts the task that closes connections whose session ended elsewhere.
+pub fn start(state: AppState) {
+    tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(SESSIONS_EVERY);
+        loop {
+            ticker.tick().await;
+            if let Err(error) = end_stale(&state).await {
+                tracing::warn!(?error, "could not check open connections");
+            }
+        }
+    });
+}
+
+/// Checks every session with an open connection. One connection asking for
+/// itself would be simpler, but with thousands of people online their
+/// questions hold up the pages others open.
+async fn end_stale(state: &AppState) -> AppResult<()> {
+    let sessions: Vec<_> = state
+        .hub
+        .sessions
+        .lock()
+        .map(|sessions| sessions.keys().cloned().collect())
+        .unwrap_or_default();
+    // A few at a time, so that a page never waits long for its turn.
+    for some in sessions.chunks(200).map(<[_]>::to_vec) {
+        let ended = state
+            .db
+            .read(move |conn| {
+                let mut ended = Vec::new();
+                for (user_id, session) in some {
+                    if !auth::session_open(conn, &session, user_id)? {
+                        ended.push(user_id);
+                    }
+                }
+                Ok(ended)
+            })
+            .await?;
+        for user_id in ended {
+            state.hub.sessions_ended(user_id);
+        }
+    }
+    Ok(())
+}
+
 pub async fn connect(
     ws: WebSocketUpgrade,
     user: Result<CurrentUser, AuthRejection>,
@@ -434,10 +506,7 @@ pub async fn connect(
 /// Whether the session a connection was opened with still lets its person
 /// in. A database that can't answer right now ends nothing.
 async fn still_welcome(state: &AppState, opened: &Opened) -> bool {
-    if opened
-        .address
-        .is_some_and(|address| state.access.address_ban(address).is_some())
-    {
+    if address_banned(state, opened) {
         return false;
     }
     let (user_id, session) = (opened.user_id, opened.session.clone());
@@ -448,6 +517,12 @@ async fn still_welcome(state: &AppState, opened: &Opened) -> bool {
         .unwrap_or(true)
 }
 
+fn address_banned(state: &AppState, opened: &Opened) -> bool {
+    opened
+        .address
+        .is_some_and(|address| state.access.address_ban(address).is_some())
+}
+
 async fn serve(socket: WebSocket, state: AppState, opened: Opened) {
     let user_id = opened.user_id;
     let mut events = state.hub.sender.subscribe();
@@ -456,7 +531,7 @@ async fn serve(socket: WebSocket, state: AppState, opened: Opened) {
     let mut visible = false;
     let mut viewer = Viewer::default();
     let mut last_typing: Option<tokio::time::Instant> = None;
-    state.hub.connected(user_id);
+    state.hub.connected(&opened);
     loop {
         tokio::select! {
             event = events.recv() => match event {
@@ -527,7 +602,7 @@ async fn serve(socket: WebSocket, state: AppState, opened: Opened) {
                 Some(Ok(_)) => {}
             },
             _ = keepalive.tick() => {
-                if !still_welcome(&state, &opened).await {
+                if address_banned(&state, &opened) {
                     say_goodbye(&mut sink).await;
                     break;
                 }
@@ -538,7 +613,7 @@ async fn serve(socket: WebSocket, state: AppState, opened: Opened) {
         }
     }
     state.hub.set_visible(user_id, visible, false);
-    state.hub.disconnected(user_id, viewer.reading());
+    state.hub.disconnected(&opened, viewer.reading());
 }
 
 /// Closes a connection whose session ended.

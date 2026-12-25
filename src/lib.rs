@@ -523,6 +523,7 @@ fn start_background_work(state: &AppState) {
     state.automations.serve(state.clone());
     files::recognise_older_videos(state.clone());
     later::start(state.clone());
+    realtime::start(state.clone());
     backup::start(state.clone());
     updates::start(state.clone());
     federation::outbox::start(state.clone());

@@ -99,12 +99,11 @@ pub fn still_signed_in(
 
 /// Whether a session still exists and its account is active.
 pub fn session_open(conn: &rusqlite::Connection, session: &[u8], user_id: i64) -> AppResult<bool> {
-    Ok(conn.query_row(
+    let mut statement = conn.prepare_cached(
         "SELECT EXISTS (SELECT 1 FROM sessions s JOIN users u ON u.id = s.user_id
              WHERE s.token_hash = ?1 AND s.user_id = ?2 AND s.expires_at > ?3 AND u.deactivated_at IS NULL)",
-        params![session, user_id, now_ms()],
-        |row| row.get(0),
-    )?)
+    )?;
+    Ok(statement.query_row(params![session, user_id, now_ms()], |row| row.get(0))?)
 }
 
 /// Creates a session and returns the `Set-Cookie` value for it.
