@@ -1026,7 +1026,6 @@
   function connect() {
     const protocol = location.protocol === "https:" ? "wss:" : "ws:";
     const socket = new WebSocket(`${protocol}//${location.host}/ws`);
-    let opened = false;
     liveSocket = socket;
     const sendVisibility = () => {
       if (socket.readyState === WebSocket.OPEN) {
@@ -1046,7 +1045,6 @@
       }
     };
     socket.addEventListener("open", () => {
-      opened = true;
       sendVisibility();
       sendFocus();
       // Only the channel on screen needs messages in full.
@@ -1075,13 +1073,6 @@
       if (event.code === 4401) {
         signedOut();
         return;
-      }
-      // Signed out while disconnected: the server refuses the connection,
-      // and only answers a request with why.
-      if (!opened) {
-        fetch("/sidebar", { redirect: "manual", cache: "no-store" })
-          .then((response) => (response.type === "opaqueredirect" || response.status === 401) && signedOut())
-          .catch(() => {});
       }
       missedSince = true;
       showReconnecting(true);
