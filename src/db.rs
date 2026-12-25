@@ -1001,7 +1001,7 @@ pub struct Db {
 struct Readers {
     path: PathBuf,
     /// One permit per connection that may exist.
-    free: tokio::sync::Semaphore,
+    free: Arc<tokio::sync::Semaphore>,
     idle: Mutex<Vec<Connection>>,
 }
 
@@ -1012,7 +1012,7 @@ impl Readers {
             .clamp(2, 6);
         Self {
             path: path.to_owned(),
-            free: tokio::sync::Semaphore::new(count),
+            free: Arc::new(tokio::sync::Semaphore::new(count)),
             idle: Mutex::default(),
         }
     }
@@ -1066,14 +1066,15 @@ impl Db {
         F: FnOnce(&Connection) -> AppResult<T> + Send + 'static,
         T: Send + 'static,
     {
-        let _permit = self
-            .readers
-            .free
-            .acquire()
+        let permit = Arc::clone(&self.readers.free)
+            .acquire_owned()
             .await
             .map_err(AppError::internal)?;
         let readers = Arc::clone(&self.readers);
         tokio::task::spawn_blocking(move || {
+            // Held here, because the read goes on when nobody waits for it
+            // any more, such as after a browser gave up on the page.
+            let _permit = permit;
             let conn = readers.take()?;
             let result = f(&conn);
             readers.give_back(conn);
@@ -1453,6 +1454,22 @@ mod tests {
         assert_eq!(next_id(&conn, Numbered::Messages).unwrap(), 13);
         assert_eq!(next_id(&conn, Numbered::Channels).unwrap(), 5);
         assert_eq!(next_id(&conn, Numbered::Files).unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn abandoned_reads_open_no_more_connections() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Db::open(&dir.path().join("sideporch.db")).unwrap();
+        for _ in 0..30 {
+            let read = db.read(|_| {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                Ok(())
+            });
+            let gave_up = tokio::time::timeout(std::time::Duration::from_millis(5), read);
+            assert!(gave_up.await.is_err());
+        }
+        db.read(|_| Ok(())).await.unwrap();
+        assert!(db.readers.idle.lock().unwrap().len() <= 6);
     }
 
     #[test]
