@@ -7,7 +7,7 @@
 use rusqlite::Connection;
 
 use super::{
-    data::{self, Own, Role, ShareStatus},
+    data::{self, Host, Own, Role, ShareStatus},
     events::{Event, FileRef, QuoteRef},
 };
 use crate::{
@@ -18,29 +18,44 @@ use crate::{
     store::{self, Author, Message},
 };
 
-/// Where an event about `channel_id` goes: each server, and the host's id
-/// for the channel. `from` is the server the event came from, if any.
-pub fn targets(
-    conn: &Connection,
-    channel_id: i64,
-    from: Option<i64>,
-) -> AppResult<Vec<(i64, i64)>> {
+/// A server to tell about a channel.
+#[derive(Debug, Clone, Copy)]
+pub struct Target {
+    pub instance_id: i64,
+    /// The host's id for the channel.
+    pub channel: i64,
+    /// Which side this server is on.
+    pub role: Role,
+}
+
+impl Target {
+    /// Who hosts the channel, as events say it.
+    pub const fn host<'a>(&self, own: &Own<'a>) -> Host<'a> {
+        match self.role {
+            Role::Host => Host::Us(own.handle),
+            Role::Guest => Host::Them,
+        }
+    }
+}
+
+/// Where an event about `channel_id` goes. `from` is the server the event
+/// came from, if any.
+pub fn targets(conn: &Connection, channel_id: i64, from: Option<i64>) -> AppResult<Vec<Target>> {
     let mut targets = Vec::new();
     for share in data::shares_of(conn, channel_id)? {
         if share.status != ShareStatus::Active {
             continue;
         }
-        match share.role {
-            Role::Guest => {
-                if let (None, Some(host_channel)) = (from, share.remote_channel_id) {
-                    targets.push((share.instance_id, host_channel));
-                }
-            }
-            Role::Host => {
-                if from != Some(share.instance_id) {
-                    targets.push((share.instance_id, channel_id));
-                }
-            }
+        let channel = match share.role {
+            Role::Guest => share.remote_channel_id.filter(|_| from.is_none()),
+            Role::Host => (from != Some(share.instance_id)).then_some(channel_id),
+        };
+        if let Some(channel) = channel {
+            targets.push(Target {
+                instance_id: share.instance_id,
+                channel,
+                role: share.role,
+            });
         }
     }
     Ok(targets)
@@ -141,13 +156,13 @@ pub fn message_event(
     })
 }
 
-/// Queues `make(channel)` for every server that should hear about
-/// something in `channel_id`, and wakes the outbox.
+/// Queues `make(target)` for every server that should hear about something
+/// in `channel_id`, and wakes the outbox.
 pub async fn tell(
     state: &AppState,
     channel_id: i64,
     from: Option<i64>,
-    make: impl Fn(&Connection, &Own<'_>, i64) -> AppResult<Option<Event>> + Send + 'static,
+    make: impl Fn(&Connection, &Own<'_>, Target) -> AppResult<Vec<Event>> + Send + 'static,
 ) -> AppResult<()> {
     let (Some(handle), Some(url)) = (
         state.federation.handle(),
@@ -167,9 +182,9 @@ pub async fn tell(
                 handle: &handle,
                 url: &url,
             };
-            for (instance, channel) in targets {
-                if let Some(event) = make(conn, &own, channel)? {
-                    data::enqueue(conn, instance, &event, now)?;
+            for target in targets {
+                for event in make(conn, &own, target)? {
+                    data::enqueue(conn, target.instance_id, target.host(&own), event, now)?;
                 }
             }
             Ok(true)
@@ -181,12 +196,44 @@ pub async fn tell(
     Ok(())
 }
 
+/// The message a reply answers, if the guest it goes to may not have it. A
+/// guest starts with the recent conversation; when someone answers in an
+/// older thread, its first message goes along, or the guest couldn't place
+/// the answer. A server that has it already ignores it.
+fn missing_root(
+    conn: &Connection,
+    message: &Message,
+    target: Target,
+) -> AppResult<Option<Message>> {
+    let (Role::Host, Some(root)) = (target.role, message.parent_id) else {
+        return Ok(None);
+    };
+    let since = data::shared_since(conn, message.channel_id, target.instance_id)?;
+    Ok(store::message(conn, root)?
+        .filter(|root| root.created_at < since)
+        .map(|root| {
+            if root.deleted {
+                Message {
+                    body: "*This message was deleted.*".to_owned(),
+                    ..root
+                }
+            } else {
+                root
+            }
+        }))
+}
+
 /// After a message was posted in a channel, here or on `from`.
 pub async fn posted(state: &AppState, message: &Message, from: Option<i64>) {
     let message = message.clone();
     let channel_id = message.channel_id;
-    if let Err(error) = tell(state, channel_id, from, move |conn, own, channel| {
-        message_event(conn, own, &message, channel).map(Some)
+    if let Err(error) = tell(state, channel_id, from, move |conn, own, target| {
+        let mut events = Vec::new();
+        if let Some(root) = missing_root(conn, &message, target)? {
+            events.push(message_event(conn, own, &root, target.channel)?);
+        }
+        events.push(message_event(conn, own, &message, target.channel)?);
+        Ok(events)
     })
     .await
     {
@@ -203,18 +250,19 @@ pub async fn changed(
     remote_uid: Option<String>,
     from: Option<i64>,
 ) {
-    if let Err(error) = tell(state, channel_id, from, move |conn, own, channel| {
+    if let Err(error) = tell(state, channel_id, from, move |conn, own, target| {
+        let channel = target.channel;
         let uid = remote_uid
             .clone()
             .unwrap_or_else(|| format!("{}#{message_id}", own.handle));
-        Ok(Some(match store::message(conn, message_id)? {
+        Ok(vec![match store::message(conn, message_id)? {
             Some(message) if !message.deleted => Event::Edited {
                 channel,
                 uid,
                 body: message.body,
             },
             _ => Event::Deleted { channel, uid },
-        }))
+        }])
     })
     .await
     {
@@ -232,17 +280,17 @@ pub async fn reacted(
     added: bool,
     from: Option<i64>,
 ) {
-    if let Err(error) = tell(state, channel_id, from, move |conn, own, channel| {
+    if let Err(error) = tell(state, channel_id, from, move |conn, own, target| {
         let Some(person) = data::person(conn, own, user_id)? else {
-            return Ok(None);
+            return Ok(Vec::new());
         };
-        Ok(Some(Event::Reaction {
-            channel,
+        Ok(vec![Event::Reaction {
+            channel: target.channel,
             uid: uid_of(conn, own, message_id)?,
             person,
             emoji: emoji.clone(),
             added,
-        }))
+        }])
     })
     .await
     {
@@ -259,15 +307,16 @@ pub async fn membership(
     joined: bool,
     from: Option<i64>,
 ) {
-    if let Err(error) = tell(state, channel_id, from, move |conn, own, channel| {
+    if let Err(error) = tell(state, channel_id, from, move |conn, own, target| {
         let Some(person) = data::person(conn, own, user_id)? else {
-            return Ok(None);
+            return Ok(Vec::new());
         };
-        Ok(Some(if joined {
+        let channel = target.channel;
+        Ok(vec![if joined {
             Event::Joined { channel, person }
         } else {
             Event::Left { channel, person }
-        }))
+        }])
     })
     .await
     {

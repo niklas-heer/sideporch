@@ -8,8 +8,8 @@
 use rusqlite::{Connection, OptionalExtension as _};
 
 use super::{
-    data::{self, Instance, Own, Role, Share, ShareStatus},
-    events::{Batch, Event, FileRef, Person, QuoteRef, localize},
+    data::{self, Host, Instance, Own, Role, Share, ShareStatus},
+    events::{Batch, Event, FileRef, Person, QuoteRef, Sent, localize},
     outbound, typing,
 };
 use crate::{
@@ -72,7 +72,20 @@ fn failed(error: AppError) -> String {
     error.to_string()
 }
 
-async fn apply(state: &AppState, from: &Instance, event: Event) -> Result<(), String> {
+/// The channel an event names: its id on the server that hosts it, and
+/// that server's handle. Servers before 0.8.0 leave the handle out.
+#[derive(Debug, Clone)]
+struct Named {
+    id: i64,
+    host: Option<String>,
+}
+
+async fn apply(state: &AppState, from: &Instance, sent: Sent) -> Result<(), String> {
+    let Sent { event, host } = sent;
+    let named = |id| Named {
+        id,
+        host: host.clone(),
+    };
     match event {
         Event::Share {
             channel,
@@ -102,7 +115,7 @@ async fn apply(state: &AppState, from: &Instance, event: Event) -> Result<(), St
         }
         Event::ShareAccepted { channel, copy } => accepted(state, from, channel, copy).await,
         Event::ShareDeclined { channel } | Event::ShareEnded { channel } => {
-            ended(state, from, channel).await
+            ended(state, from, named(channel)).await
         }
         Event::Message {
             channel,
@@ -118,7 +131,7 @@ async fn apply(state: &AppState, from: &Instance, event: Event) -> Result<(), St
             quote,
         } => {
             let incoming = Incoming {
-                channel,
+                channel: named(channel),
                 uid,
                 parent,
                 author,
@@ -134,37 +147,71 @@ async fn apply(state: &AppState, from: &Instance, event: Event) -> Result<(), St
         Event::Edited { channel, uid, body } => {
             let here = here(state)?;
             let body = localize(&body, &from.handle, &here.handle);
-            change(state, from, channel, &uid, Change::Edit(body)).await
+            change(state, from, named(channel), &uid, Change::Edit(body)).await
         }
-        Event::Deleted { channel, uid } => change(state, from, channel, &uid, Change::Delete).await,
+        Event::Deleted { channel, uid } => {
+            change(state, from, named(channel), &uid, Change::Delete).await
+        }
         Event::Reaction {
             channel,
             uid,
             person,
             emoji,
             added,
-        } => reaction(state, from, channel, &uid, &person, emoji, added).await,
-        Event::Joined { channel, person } => membership(state, from, channel, &person, true).await,
-        Event::Left { channel, person } => membership(state, from, channel, &person, false).await,
+        } => {
+            let reacted = Reacted {
+                person,
+                emoji,
+                added,
+            };
+            reaction(state, from, named(channel), &uid, reacted).await
+        }
+        Event::Joined { channel, person } => {
+            membership(state, from, named(channel), &person, true).await
+        }
+        Event::Left { channel, person } => {
+            membership(state, from, named(channel), &person, false).await
+        }
     }
 }
 
-/// Our channel for the host's `channel`, and our side of it, if `from` may
-/// talk about it.
+/// Our side of the channel `from` names, whatever its status. Without the
+/// host's handle, a channel of ours comes first, as before 0.8.0.
+fn named_share(
+    conn: &Connection,
+    from: &Instance,
+    here: &Here,
+    channel: &Named,
+) -> AppResult<Option<Share>> {
+    let hosted_by = |handle: &str| {
+        channel
+            .host
+            .as_deref()
+            .is_none_or(|host| host.eq_ignore_ascii_case(handle))
+    };
+    if hosted_by(&here.handle)
+        && let Some(share) = data::share(conn, channel.id, from.id)?
+        && share.role == Role::Host
+    {
+        return Ok(Some(share));
+    }
+    if hosted_by(&from.handle) {
+        return data::guest_share(conn, from.id, channel.id);
+    }
+    Ok(None)
+}
+
+/// Our channel for the one `from` names, and our side of it, if it is
+/// shared now.
 fn local_channel(
     conn: &Connection,
     from: &Instance,
-    channel: i64,
+    here: &Here,
+    channel: &Named,
 ) -> AppResult<Option<(i64, Role)>> {
-    if let Some(share) = data::share(conn, channel, from.id)?
-        && share.role == Role::Host
-        && share.status == ShareStatus::Active
-    {
-        return Ok(Some((channel, Role::Host)));
-    }
-    Ok(data::guest_share(conn, from.id, channel)?
+    Ok(named_share(conn, from, here, channel)?
         .filter(|share| share.status == ShareStatus::Active)
-        .map(|share| (share.channel_id, Role::Guest)))
+        .map(|share| (share.channel_id, share.role)))
 }
 
 /// Whether `from` may speak for `person` in a channel where we're `role`.
@@ -192,7 +239,7 @@ async fn open_direct(
         .db
         .call(move |conn| {
             let refuse = |conn: &Connection| {
-                data::enqueue(conn, from.id, &Event::ShareDeclined { channel }, now).map(|()| false)
+                data::enqueue(conn, from.id, Host::Them, Event::ShareDeclined { channel }, now).map(|()| false)
             };
             if !from.allow_direct || !starter.server.eq_ignore_ascii_case(&from.handle) {
                 return refuse(conn);
@@ -232,7 +279,8 @@ async fn open_direct(
             data::enqueue(
                 conn,
                 from.id,
-                &Event::ShareAccepted {
+                Host::Them,
+                Event::ShareAccepted {
                     channel,
                     copy: conversation,
                 },
@@ -277,6 +325,7 @@ async fn accepted(
                 },
                 now,
             )?;
+            data::share_starts(conn, channel, from_id, now)?;
             // A direct conversation's two people are known already.
             let direct: bool = conn.query_row(
                 "SELECT kind = 'dm' FROM channels WHERE id = ?1",
@@ -285,7 +334,7 @@ async fn accepted(
             )?;
             let private = !direct && store::audience(conn, channel)?.is_some();
             for event in outbound::welcome(conn, &here.own(), channel, private)? {
-                data::enqueue(conn, from_id, &event, now)?;
+                data::enqueue(conn, from_id, Host::Us(&here.handle), event, now)?;
             }
             Ok(())
         })
@@ -296,18 +345,22 @@ async fn accepted(
 }
 
 /// The channel isn't shared with `from` any more, either way round.
-async fn ended(state: &AppState, from: &Instance, channel: i64) -> Result<(), String> {
-    let from_id = from.id;
+async fn ended(state: &AppState, from: &Instance, channel: Named) -> Result<(), String> {
+    let here = here(state)?;
+    let from = from.clone();
     let now = now_ms();
     state
         .db
         .call(move |conn| {
-            data::drop_offer(conn, from_id, channel)?;
-            let share = match data::share(conn, channel, from_id)? {
-                Some(share) if share.role == Role::Host => Some(share),
-                _ => data::guest_share(conn, from_id, channel)?,
-            };
-            if let Some(share) = share {
+            // Offers are for channels of theirs.
+            let ours = channel
+                .host
+                .as_deref()
+                .is_some_and(|host| host.eq_ignore_ascii_case(&here.handle));
+            if !ours {
+                data::drop_offer(conn, from.id, channel.id)?;
+            }
+            if let Some(share) = named_share(conn, &from, &here, &channel)? {
                 data::save_share(
                     conn,
                     &Share {
@@ -325,7 +378,7 @@ async fn ended(state: &AppState, from: &Instance, channel: i64) -> Result<(), St
 
 /// A message event's contents.
 struct Incoming {
-    channel: i64,
+    channel: Named,
     uid: String,
     parent: Option<String>,
     author: Option<Person>,
@@ -407,7 +460,7 @@ fn place(
     incoming: &Incoming,
     now: i64,
 ) -> AppResult<Result<Option<Placed>, &'static str>> {
-    let Some((local, role)) = local_channel(conn, from, incoming.channel)? else {
+    let Some((local, role)) = local_channel(conn, from, here, &incoming.channel)? else {
         return Ok(Err("the channel isn't shared with this server"));
     };
     if outbound::resolve(conn, &here.own(), local, &incoming.uid)?.is_some() {
@@ -595,7 +648,7 @@ async fn fetch_files(
 async fn change(
     state: &AppState,
     from: &Instance,
-    channel: i64,
+    channel: Named,
     uid: &str,
     change: Change,
 ) -> Result<(), String> {
@@ -605,7 +658,7 @@ async fn change(
     let found = state
         .db
         .call(move |conn| {
-            let Some((local, role)) = local_channel(conn, &from_owned, channel)? else {
+            let Some((local, role)) = local_channel(conn, &from_owned, &here, &channel)? else {
                 return Ok(Err("the channel isn't shared with this server"));
             };
             let Some(id) = outbound::resolve(conn, &here.own(), local, &uid)? else {
@@ -633,22 +686,32 @@ async fn change(
         .map_err(failed)
 }
 
+/// Who reacted, and how.
+struct Reacted {
+    person: Person,
+    emoji: String,
+    added: bool,
+}
+
 async fn reaction(
     state: &AppState,
     from: &Instance,
-    channel: i64,
+    channel: Named,
     uid: &str,
-    person: &Person,
-    emoji: String,
-    added: bool,
+    reacted: Reacted,
 ) -> Result<(), String> {
+    let Reacted {
+        person,
+        emoji,
+        added,
+    } = reacted;
     let here = here(state)?;
-    let (from_owned, uid, person) = (from.clone(), uid.to_owned(), person.clone());
+    let (from_owned, uid) = (from.clone(), uid.to_owned());
     let now = now_ms();
     let found = state
         .db
         .call(move |conn| {
-            let Some((local, role)) = local_channel(conn, &from_owned, channel)? else {
+            let Some((local, role)) = local_channel(conn, &from_owned, &here, &channel)? else {
                 return Ok(Err("the channel isn't shared with this server"));
             };
             if !may_speak_for(role, &from_owned, &here, &person) {
@@ -674,7 +737,7 @@ async fn reaction(
 async fn membership(
     state: &AppState,
     from: &Instance,
-    channel: i64,
+    channel: Named,
     person: &Person,
     joined: bool,
 ) -> Result<(), String> {
@@ -684,7 +747,7 @@ async fn membership(
     let found = state
         .db
         .call(move |conn| {
-            let Some((local, role)) = local_channel(conn, &from_owned, channel)? else {
+            let Some((local, role)) = local_channel(conn, &from_owned, &here, &channel)? else {
                 return Ok(Err("the channel isn't shared with this server"));
             };
             // Only private channels have members to keep.
@@ -729,7 +792,11 @@ pub async fn typing(
         state
             .db
             .call(move |conn| {
-                let Some((local, role)) = local_channel(conn, &from, notice.channel)? else {
+                let channel = Named {
+                    id: notice.channel,
+                    host: notice.host.clone(),
+                };
+                let Some((local, role)) = local_channel(conn, &from, &here, &channel)? else {
                     return Ok(Err("the channel isn't shared with this server"));
                 };
                 if !may_speak_for(role, &from, &here, &notice.person) {

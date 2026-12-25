@@ -6,7 +6,7 @@ use std::sync::Arc;
 use axum::{
     Form, Json, Router,
     body::Bytes,
-    extract::{OriginalUri, Path, State},
+    extract::{DefaultBodyLimit, OriginalUri, Path, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Redirect, Response},
     routing::{get, post},
@@ -35,7 +35,10 @@ pub fn router() -> Router<AppState> {
         .route("/federation/accept", post(receive_accept))
         .route("/federation/decline", post(receive_decline))
         .route("/federation/disconnect", post(receive_disconnect))
-        .route("/federation/inbox", post(inbox))
+        .route(
+            "/federation/inbox",
+            post(inbox).layer(DefaultBodyLimit::max(INBOX_BYTES)),
+        )
         .route(federation::typing::PATH, post(typing_notice))
         .route("/federation/files/{file_id}", get(serve_file))
         .route("/federation/people", get(directory))
@@ -55,6 +58,10 @@ pub fn router() -> Router<AppState> {
         .route("/admin/connections/{id}/disconnect", post(disconnect))
         .route("/admin/connections/{id}/direct", post(allow_direct))
 }
+
+/// How large a batch of events may be. Servers send at most 200 kB unless a
+/// single event is larger, such as a webhook's message with attachments.
+const INBOX_BYTES: usize = 1024 * 1024;
 
 const fn require_admin(user: &CurrentUser) -> AppResult<()> {
     if user.is_admin {
@@ -790,7 +797,7 @@ async fn share_channel(
     Form(form): Form<ServerForm>,
 ) -> AppResult<Redirect> {
     require_admin(&user)?;
-    here_of(&state)?;
+    let (handle, _) = here_of(&state)?;
     let now = now_ms();
     state
         .db
@@ -835,7 +842,8 @@ async fn share_channel(
             data::enqueue(
                 conn,
                 instance.id,
-                &federation::events::Event::Share {
+                data::Host::Us(&handle),
+                federation::events::Event::Share {
                     channel: channel_id,
                     name: name.unwrap_or_default(),
                     topic,
@@ -858,14 +866,15 @@ async fn unshare_channel(
     Form(form): Form<ServerForm>,
 ) -> AppResult<Redirect> {
     require_admin(&user)?;
+    let (handle, _) = here_of(&state)?;
     let now = now_ms();
     state
         .db
         .call(move |conn| {
             let share = data::share(conn, channel_id, form.server)?.ok_or(AppError::NotFound)?;
-            let host_channel = match share.role {
-                data::Role::Host => Some(channel_id),
-                data::Role::Guest => share.remote_channel_id,
+            let (host, host_channel) = match share.role {
+                data::Role::Host => (data::Host::Us(&handle), Some(channel_id)),
+                data::Role::Guest => (data::Host::Them, share.remote_channel_id),
             };
             data::save_share(
                 conn,
@@ -879,7 +888,8 @@ async fn unshare_channel(
                 data::enqueue(
                     conn,
                     form.server,
-                    &federation::events::Event::ShareEnded { channel },
+                    host,
+                    federation::events::Event::ShareEnded { channel },
                     now,
                 )?;
             }
@@ -955,7 +965,8 @@ async fn take_offer(
             data::enqueue(
                 conn,
                 instance.id,
-                &federation::events::Event::ShareAccepted {
+                data::Host::Them,
+                federation::events::Event::ShareAccepted {
                     channel: offer.remote_channel_id,
                     copy: channel,
                 },
@@ -971,7 +982,8 @@ async fn take_offer(
                     data::enqueue(
                         conn,
                         instance.id,
-                        &federation::events::Event::Joined {
+                        data::Host::Them,
+                        federation::events::Event::Joined {
                             channel: offer.remote_channel_id,
                             person,
                         },
@@ -1000,7 +1012,8 @@ async fn decline_offer(
                 data::enqueue(
                     conn,
                     offer.instance_id,
-                    &federation::events::Event::ShareDeclined {
+                    data::Host::Them,
+                    federation::events::Event::ShareDeclined {
                         channel: offer.remote_channel_id,
                     },
                     now,
@@ -1180,7 +1193,8 @@ async fn message_elsewhere(
                 data::enqueue(
                     conn,
                     instance.id,
-                    &federation::events::Event::Share {
+                    data::Host::Us(&handle),
+                    federation::events::Event::Share {
                         channel: conversation,
                         name: String::new(),
                         topic: String::new(),

@@ -1,7 +1,8 @@
 //! What servers tell each other about shared channels.
 //!
-//! Events always name a channel by its id on the host. Messages are named
-//! by a uid, `handle#id`, where `handle` is the server they were written on.
+//! Events always name a channel by its id on the host, and say which of the
+//! two servers that is, since both may host a channel with the same id.
+//! Messages are named by a uid, `handle#id`, where `handle` is the server they were written on.
 //! A plain `@name` in a message means someone on the server that sent the
 //! event; see [`localize`].
 
@@ -124,10 +125,21 @@ pub struct Direct {
     pub to: i64,
 }
 
+/// An event on its way.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sent {
+    #[serde(flatten)]
+    pub event: Event,
+    /// The handle of the server that hosts the event's channel. Servers
+    /// before 0.8.0 don't say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+}
+
 /// What servers send each other in one request.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Batch {
-    pub events: Vec<Event>,
+    pub events: Vec<Sent>,
 }
 
 /// Rewrites mentions in `text` from the sender's point of view to ours:
@@ -229,5 +241,21 @@ mod tests {
             r#"{"type":"deleted","channel":3,"uid":"a.example#7"}"#
         );
         assert_eq!(serde_json::from_str::<Event>(&json).unwrap(), event);
+
+        // The host stands beside the event's own fields, so servers that
+        // don't know it read the event as before, and the other way round.
+        let unsaid: Sent = serde_json::from_str(&json).unwrap();
+        assert_eq!(unsaid.host, None);
+        let sent = Sent {
+            event: event.clone(),
+            host: Some("a.example".to_owned()),
+        };
+        let json = serde_json::to_string(&sent).unwrap();
+        assert_eq!(
+            json,
+            r#"{"type":"deleted","channel":3,"uid":"a.example#7","host":"a.example"}"#
+        );
+        assert_eq!(serde_json::from_str::<Event>(&json).unwrap(), event);
+        assert_eq!(serde_json::from_str::<Sent>(&json).unwrap(), sent);
     }
 }

@@ -25,7 +25,7 @@ If both admins ask each other at the same time, the servers connect at once.
 
 ## Share a channel
 
-An admin opens a channel's **Settings** and chooses a connected server under **Other servers**. The other server's admin finds the offer under **Admin → Connections** and selects **Take it**. That makes a copy of the channel on their server, with the latest 50 conversations and their threads.
+An admin opens a channel's **Settings** and chooses a connected server under **Other servers**. The other server's admin finds the offer under **Admin → Connections** and selects **Take it**. That makes a copy of the channel on their server, with the latest 50 conversations and their threads. When someone answers in an older thread, its first message comes along.
 
 From then on, messages, replies, edits, deletions, reactions and files travel between the two copies. People are shown with the server they're from, such as `@bea@chat.example.org`. Mentions work across servers, and people get notified on their own server. When someone writes in a shared channel, **someone is typing…** shows on the other servers too.
 

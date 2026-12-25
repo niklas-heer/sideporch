@@ -50,6 +50,9 @@ const REMEMBERED_SENDS: usize = 10_000;
 pub struct Notice {
     /// The channel's id on its host, as in other events.
     pub channel: i64,
+    /// The host's handle, as with other events.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
     /// The uid of the thread's first message, for a thread.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<String>,
@@ -194,15 +197,20 @@ pub async fn relay(
     parent: Option<String>,
     stopped: bool,
 ) {
+    let own = state.federation.handle();
     let targets = state
         .db
-        .call(move |conn| {
+        .read(move |conn| {
             let mut targets = Vec::new();
-            for (instance_id, channel) in outbound::targets(conn, local, from)? {
-                if let Some(instance) = data::instance(conn, instance_id)?
+            for target in outbound::targets(conn, local, from)? {
+                if let Some(instance) = data::instance(conn, target.instance_id)?
                     .filter(|instance| instance.status == Status::Connected)
                 {
-                    targets.push((instance.id, instance.url, channel));
+                    let host = match target.role {
+                        data::Role::Host => own.clone(),
+                        data::Role::Guest => Some(instance.handle),
+                    };
+                    targets.push((instance.id, instance.url, target.channel, host));
                 }
             }
             Ok(targets)
@@ -216,7 +224,7 @@ pub async fn relay(
         }
     };
     let now = Instant::now();
-    for (instance, url, channel) in targets {
+    for (instance, url, channel, host) in targets {
         // Stopping is never held back: a stop only follows a start.
         if !stopped {
             let key = (who(&person), local, parent.clone(), instance);
@@ -226,6 +234,7 @@ pub async fn relay(
         }
         let notice = Notice {
             channel,
+            host,
             parent: parent.clone(),
             person: person.clone(),
             stopped,

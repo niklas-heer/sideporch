@@ -1041,3 +1041,96 @@ async fn a_server_can_quote_only_what_the_channel_holds() {
         }
     }
 }
+
+#[tokio::test]
+async fn channels_with_the_same_id_on_both_servers_stay_apart() {
+    let (a, b) = (start_federated().await, start_federated().await);
+    let (ada, bo) = (admin(&a).await, admin(&b).await);
+    connect(&ada, &bo, &b).await;
+    // Both servers' first channel, each shared with the other.
+    let (on_a, on_b) = (
+        common::home_channel(&ada).await,
+        common::home_channel(&bo).await,
+    );
+    assert_eq!(on_a, on_b);
+    let copy_on_b = share(&ada, &bo, on_a).await;
+    let copy_on_a = share(&bo, &ada, on_b).await;
+    outbox_drained(&a).await;
+    outbox_drained(&b).await;
+
+    ada.send(on_a, "Ada in A", None).await;
+    ada.send(copy_on_a, "Ada in B", None).await;
+    bo.send(on_b, "Bo in B", None).await;
+    bo.send(copy_on_b, "Bo in A", None).await;
+
+    for (browser, channel, hosted_by, not_by) in [
+        (&ada, on_a, "A", "B"),
+        (&bo, copy_on_b, "A", "B"),
+        (&bo, on_b, "B", "A"),
+        (&ada, copy_on_a, "B", "A"),
+    ] {
+        let path = format!("/c/{channel}");
+        for who in ["Ada", "Bo"] {
+            browser
+                .wait_for(&path, &format!("{who} in {hosted_by}<"))
+                .await;
+        }
+        let page = browser.page(&path).await;
+        assert!(!page.contains(&format!(" in {not_by}<")), "{path}: {page}");
+    }
+
+    // Ending one share leaves the other.
+    let guest = server_id(&ada).await;
+    ada.post(&format!("/c/{on_a}/unshare"), &[("server", &guest)])
+        .await;
+    outbox_drained(&a).await;
+    bo.send(on_b, "still shared", None).await;
+    ada.wait_for(&format!("/c/{copy_on_a}"), "still shared")
+        .await;
+    bo.send(copy_on_b, "not shared any more", None).await;
+    outbox_drained(&b).await;
+    let page = ada.page(&format!("/c/{on_a}")).await;
+    assert!(!page.contains("not shared any more"));
+}
+
+#[tokio::test]
+async fn an_answer_in_an_old_thread_reaches_a_server_that_joined_later() {
+    let (a, b) = (start_federated().await, start_federated().await);
+    let (ada, bo) = (admin(&a).await, admin(&b).await);
+    connect(&ada, &bo, &b).await;
+    let garden = channel(&ada, "garden", false).await;
+    ada.send(garden, "the oldest question", None).await;
+    let old = id_of(&a, "the oldest question");
+    // More than a guest starts with, and together far more than one request
+    // may hold.
+    let conn = database(&a);
+    for number in 0..60 {
+        conn.execute(
+            "INSERT INTO messages (id, channel_id, user_id, body, created_at) VALUES (?1, ?2, 1, ?3, 1)",
+            rusqlite::params![old + 1 + number, garden, format!("note {number} {}", "🌱".repeat(4_000))],
+        )
+        .unwrap();
+    }
+    drop(conn);
+    let copy = share(&ada, &bo, garden).await;
+    let page = bo.wait_for(&format!("/c/{copy}"), "note 59 ").await;
+    assert!(!page.contains("the oldest question"));
+
+    ada.send(garden, "a late answer", Some(old)).await;
+    ada.send(garden, "and another", Some(old)).await;
+    bo.wait_for(&format!("/c/{copy}"), "the oldest question")
+        .await;
+    let root = id_of(&b, "the oldest question");
+    let thread = bo
+        .wait_for(&format!("/c/{copy}/t/{root}"), "and another")
+        .await;
+    assert!(thread.contains("a late answer"));
+    let copies: i64 = database(&b)
+        .query_row(
+            "SELECT COUNT(*) FROM messages WHERE body = 'the oldest question'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(copies, 1);
+}

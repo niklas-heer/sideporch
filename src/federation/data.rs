@@ -272,6 +272,15 @@ pub struct Share {
     pub status: ShareStatus,
 }
 
+/// Since when a channel is shared with a server.
+pub fn shared_since(conn: &Connection, channel_id: i64, instance_id: i64) -> AppResult<i64> {
+    Ok(conn.query_row(
+        "SELECT created_at FROM shared_channels WHERE channel_id = ?1 AND instance_id = ?2",
+        params![channel_id, instance_id],
+        |row| row.get(0),
+    )?)
+}
+
 fn share_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Share> {
     Ok(Share {
         channel_id: row.get(0)?,
@@ -348,6 +357,21 @@ pub fn save_share(conn: &Connection, share: &Share, now: i64) -> AppResult<()> {
             share.status.key(),
             now
         ],
+    )?;
+    Ok(())
+}
+
+/// Notes that a share starts now, once the guest took the channel: it gets
+/// the recent conversation then, and everything after.
+pub fn share_starts(
+    conn: &Connection,
+    channel_id: i64,
+    instance_id: i64,
+    now: i64,
+) -> AppResult<()> {
+    conn.execute(
+        "UPDATE shared_channels SET created_at = ?1 WHERE channel_id = ?2 AND instance_id = ?3",
+        params![now, channel_id, instance_id],
     )?;
     Ok(())
 }
@@ -438,14 +462,29 @@ pub fn drop_offer(conn: &Connection, instance_id: i64, remote_channel_id: i64) -
 
 // Outbox
 
-/// Queues `event` for `instance_id`.
+/// Which of the two servers hosts the channel an event names.
+#[derive(Debug, Clone, Copy)]
+pub enum Host<'a> {
+    /// This one, by its handle.
+    Us(&'a str),
+    /// The one the event goes to.
+    Them,
+}
+
+/// Queues `event`, about a channel `host` hosts, for `instance_id`.
 pub fn enqueue(
     conn: &Connection,
     instance_id: i64,
-    event: &super::events::Event,
+    host: Host<'_>,
+    event: super::events::Event,
     now: i64,
 ) -> AppResult<()> {
-    let json = serde_json::to_string(event).map_err(crate::error::AppError::internal)?;
+    let host = match host {
+        Host::Us(handle) => Some(handle.to_owned()),
+        Host::Them => instance(conn, instance_id)?.map(|instance| instance.handle),
+    };
+    let sent = super::events::Sent { event, host };
+    let json = serde_json::to_string(&sent).map_err(crate::error::AppError::internal)?;
     conn.execute(
         "INSERT INTO federation_outbox (instance_id, event, next_at, created_at) VALUES (?1, ?2, ?3, ?3)",
         params![instance_id, json, now],
@@ -465,7 +504,8 @@ pub fn due(conn: &Connection, now: i64) -> AppResult<Vec<i64>> {
     Ok(due)
 }
 
-/// The oldest `limit` events waiting for `instance_id`: ids and JSON.
+/// The oldest events waiting for `instance_id`, at most `limit`: ids and
+/// JSON.
 pub fn waiting(conn: &Connection, instance_id: i64, limit: i64) -> AppResult<Vec<(i64, String)>> {
     let mut statement = conn.prepare(
         "SELECT id, event FROM federation_outbox WHERE instance_id = ?1 ORDER BY id LIMIT ?2",
