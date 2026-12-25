@@ -133,6 +133,16 @@ async function layouts(browser) {
     assert.deepEqual(overflow, [], `${width}px`);
   }
   await finish();
+  // 1280 pixels at 200% zoom, and the docs with their menu, tables and code.
+  for (const path of ["/", "/docs/", "/docs/using/polls/", "/docs/integrations/automations/api/", "/404.html"]) {
+    for (const [width, colorScheme] of [[640, "light"], [390, "dark"], [1440, "light"]]) {
+      const { page, finish } = await open(browser, { viewport: { width, height: 450 }, colorScheme });
+      await page.goto(origin + path);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${path} at ${width}px`);
+      if (browser.browserType() === chromium) await accessibility(page);
+      await finish();
+    }
+  }
   const fallback = await open(browser, { javaScriptEnabled: false });
   assert.ok(await fallback.page.locator("noscript").isVisible());
   assert.ok(await fallback.page.locator(".cta a").last().isVisible());
@@ -150,7 +160,7 @@ async function privacy(browser) {
       await page.locator("#vote").click();
       await page.locator("#change").click();
     }
-    for (const selector of [".cta a[href*=fly]", ".cta a[href*=install]", ".bar a[href$='docs/']", ".bar a[href*=github]"]) {
+    for (const selector of [".pitch .cta a[href*=fly]", ".pitch .cta a[href*=install]", ".bar a[href$='docs/']", ".bar a[href*=github]"]) {
       await page.locator(selector).click();
     }
     const names = mode === "normal" ? ["view", "reply", "vote", "demo", "install", "docs", "github"] : [];

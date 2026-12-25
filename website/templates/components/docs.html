@@ -17,8 +17,9 @@
         {% set group = get_section(path=group_path) %}
         <li class="docs-group">
           <details{% if current is starting_with(pat=group.permalink) %} open{% endif %}>
-            <summary><a href="{{ group.permalink }}"{% if current == group.permalink %} aria-current="page"{% endif %}>{{ group.title }}</a></summary>
+            <summary>{{ group.title }}</summary>
             <ul>
+              <li><a href="{{ group.permalink }}"{% if current == group.permalink %} aria-current="page"{% endif %}>Overview<span class="sr-only"> of {{ group.title }}</span></a></li>
               {% for p in group.pages %}
                 <li><a href="{{ p.permalink }}"{% if current == p.permalink %} aria-current="page"{% endif %}>{{ p.title }}</a></li>
               {% endfor %}

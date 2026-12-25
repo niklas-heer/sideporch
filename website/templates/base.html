@@ -8,7 +8,8 @@
   {%- if doc is defined %}{% set doc_title = doc.title %}{% set doc_url = doc.permalink %}{% if doc.description %}{% set doc_description = doc.description %}{% endif %}{% endif %}
   <title>{% block title %}{{ doc_title }}{% endblock %}</title>
   <meta name="description" content="{{ doc_description }}">
-  <meta name="theme-color" content="#24403C">
+  <meta name="theme-color" content="#1F3A3B" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0E1719" media="(prefers-color-scheme: dark)">
   <link rel="icon" href="{{ get_url(path='logo.svg') }}" type="image/svg+xml">
   {%- if doc is defined %}
   <link rel="canonical" href="{{ doc_url | safe }}">
@@ -23,7 +24,7 @@
   <meta property="og:image" content="{{ get_url(path='og.png') }}">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="Sideporch: your own chat, on your own porch. A channel with a thread and a ranked poll.">
+  <meta property="og:image:alt" content="Sideporch: team chat on your own server, with no bill per person. A chat window with a ranked poll stands on a porch at dusk.">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Sideporch">
   <meta name="twitter:card" content="summary_large_image">
@@ -33,6 +34,7 @@
   {% block head %}{% endblock %}
 </head>
 <body class="{% block body_class %}{% endblock %}">
+  <a class="skip" href="#content">Skip to the content</a>
   {% block header %}
   <header class="plain">
     {% include "partials/nav.html" %}
@@ -58,12 +60,21 @@
     <p class="viewer-caption"><span class="viewer-text"></span> <span class="viewer-count"></span></p>
   </dialog>
 
-  <footer>
-    <img src="{{ get_url(path='logo.svg') }}" alt="" width="28" height="28">
-    <div>
-    <p>Sideporch is free software under the MIT license. <a href="{{ get_url(path='@/docs/_index.md') }}">Documentation</a>, <a href="{{ config.extra.repo }}">source on GitHub</a>, <a href="{{ config.extra.repo }}/releases">releases</a>, <a href="{{ config.extra.repo }}/issues">issues</a>.</p>
-    {% block homepage_notice %}{% endblock %}
-    </div>
-  </footer>
+  <div class="ground">
+    {% block closing %}{% endblock %}
+    <footer>
+      <p class="brand"><img src="{{ get_url(path='logo.svg') }}" alt="" width="30" height="30">Sideporch</p>
+      <ul>
+        <li><a href="{{ get_url(path='@/docs/_index.md') }}">Documentation</a></li>
+        <li><a href="{{ config.extra.repo }}">Source on GitHub</a></li>
+        <li><a href="{{ config.extra.repo }}/releases">Releases</a></li>
+        <li><a href="{{ config.extra.repo }}/issues">Issues</a></li>
+      </ul>
+      <div class="small">
+        <p>Free software under the MIT license.</p>
+        {% block homepage_notice %}{% endblock %}
+      </div>
+    </footer>
+  </div>
 </body>
 </html>

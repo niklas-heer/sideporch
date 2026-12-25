@@ -5,7 +5,7 @@
 <div class="docs-shell">
   <button class="docs-menu" type="button" aria-controls="docs-nav" aria-expanded="false" hidden>Menu</button>
   {{<docs_sidebar current={page.permalink} />}}
-  <main class="docs-main" id="main">
+  <main class="docs-main" id="content" tabindex="-1">
     <article class="prose" data-pagefind-body>
       {{<docs_crumbs ancestors={page.ancestors} />}}
       <h1>{{ page.title }}</h1>

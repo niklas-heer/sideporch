@@ -18,6 +18,19 @@
     button.addEventListener("click", () => copy(button, button.dataset.copy));
   }
 
+  // Wide code and tables scroll sideways. The keyboard can reach them while
+  // they do.
+  const scrolls = (box, label) => {
+    const reachable = { tabindex: "0", role: "group", "aria-label": label };
+    new ResizeObserver(() => {
+      const wide = box.scrollWidth > box.clientWidth;
+      for (const [name, value] of Object.entries(reachable)) {
+        if (wide) box.setAttribute(name, value);
+        else box.removeAttribute(name);
+      }
+    }).observe(box);
+  };
+
   // Copy buttons on the docs' code blocks.
   for (const pre of document.querySelectorAll(".prose pre")) {
     const button = document.createElement("button");
@@ -30,6 +43,7 @@
     box.className = "code";
     pre.replaceWith(box);
     box.append(pre, button);
+    scrolls(pre, "Code");
   }
 
   // Wide tables scroll inside their own box.
@@ -38,6 +52,7 @@
     box.className = "table-scroll";
     table.replaceWith(box);
     box.append(table);
+    scrolls(box, "Table");
   }
 
   // The docs menu becomes a drawer on narrow screens.

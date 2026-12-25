@@ -7,7 +7,7 @@ function count(action) {
     document.visibilityState !== "visible" || sent.has(action)
   ) return;
   sent.add(action);
-  // Vercel redirects paths without the final slash on this site.
+  // The Worker answers with or without the final slash.
   fetch(`/_events/${action}/`, {
     method: "POST",
     headers: { "X-Site-Event": "1" },
@@ -162,6 +162,7 @@ document.addEventListener("click", event => {
     else if (link.pathname.startsWith("/docs/")) count("docs");
   }
 });
-document.querySelector(".copyline").addEventListener("copied", () => count("install"));
+// Both install commands have a copy button (site.js sends the event).
+document.addEventListener("copied", () => count("install"));
 document.addEventListener("visibilitychange", () => count("view"));
 count("view");

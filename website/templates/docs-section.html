@@ -6,7 +6,7 @@
 <div class="docs-shell">
   <button class="docs-menu" type="button" aria-controls="docs-nav" aria-expanded="false" hidden>Menu</button>
   {{<docs_sidebar current={section.permalink} />}}
-  <main class="docs-main" id="main">
+  <main class="docs-main" id="content" tabindex="-1">
     <article class="prose" data-pagefind-body>
       {% if section.ancestors | length > 2 %}{{<docs_crumbs ancestors={section.ancestors} />}}
       {% elif not home %}<p class="crumb" data-pagefind-ignore><a href="{{ get_url(path='@/docs/_index.md') }}">Documentation</a></p>{% endif %}

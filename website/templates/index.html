@@ -2,200 +2,177 @@
 {% block head %}
   <script type="module" src="{{ get_url(path='chat.js', cachebust=true) }}"></script>
 {% endblock %}
+{% block body_class %}home{% endblock %}
 {% block header %}
   <div class="dusk">
     {% include "partials/nav.html" %}
-
     <header class="hero">
       <div class="pitch">
         <h1>Your own chat,<br> on your own porch.</h1>
-        <p class="lede">Give your team, club or family a place to talk. Channels, threads, polls and search all run in one program on your server.</p>
+        <p class="lede">Sideporch is team chat you run yourself. It works the way people know from Slack, costs nothing per person, and keeps every message on your server.</p>
         <p class="cta">
-          <a class="button primary" href="#try">Try the chat</a>
-          <a class="button" href="{{ config.extra.demo }}">Live demo</a>
-          <a class="button" href="{{ get_url(path='@/docs/get-started/install.md') }}">Install</a>
+          <a class="button primary" href="{{ config.extra.demo }}">Open the live demo</a>
+          <a class="button" href="{{ get_url(path='@/docs/get-started/install.md') }}">Install it</a>
         </p>
-        <p class="demo-note">Reply and vote here without signing up. The live demo opens a separate server with real accounts. It resets every night.</p>
+        <p class="cta-note">The demo is a real server that starts fresh every night. Or <a href="#try">reply and vote on this page</a>, without signing up.</p>
       </div>
-
       {% include "partials/chat.html" %}
-      <div class="start">
-        <p class="start-label" id="one-line">Run Sideporch with Docker</p>
-        <div class="copyline">
-          <code tabindex="0" aria-labelledby="one-line">docker run -p 8080:8080 -v sideporch:/data ghcr.io/niklas-heer/sideporch</code>
-          <button type="button" data-copy="docker run -p 8080:8080 -v sideporch:/data ghcr.io/niklas-heer/sideporch">Copy</button>
-        </div>
-        <p class="start-note">Then open <code>localhost:8080</code>. The first person to arrive becomes the admin.</p>
-      </div>
     </header>
+    <section class="deck" aria-label="In short">
+      {% include "partials/hills.html" %}
+      {% include "partials/boards.html" %}
+      <ul class="facts">
+        <li><strong>Free and open source</strong> MIT license, with no paid edition.</li>
+        <li><strong>One program, one folder</strong> No database or mail server to set up.</li>
+        <li><strong>History that stays</strong> No message limit, and nothing hidden after 90 days.</li>
+      </ul>
+    </section>
   </div>
 {% endblock %}
 {% block content %}
-  <main class="landing">
-    <section class="why" aria-labelledby="why-title">
-      <h2 id="why-title">Why run your own chat?</h2>
-      <p class="why-lede">Team chat has become something you rent: per person, per month, with your history held by someone else. Sideporch is for the teams, clubs, families and communities who would rather own theirs.</p>
-      <div class="reasons">
+  <main id="content" tabindex="-1">
+  <div class="landing">
+    <section id="features" class="day-one" aria-labelledby="features-title">
+      <div class="intro">
+        <h2 id="features-title">People know how to use it on day one</h2>
+        <p>Channels, threads, mentions and reactions are where they expect them. A group that can't agree ranks the options in a poll, and Sideporch finds the one most people can live with.</p>
+      </div>
+      {{<product_shot name="channel" class="big" dark={true} zoom={true} small="detail-poll" alt="A Sideporch channel with a ranked poll that shows which restaurant leads after three rounds. On wide screens the channel list and an open thread are beside it." caption="A team ranks where to celebrate its release." />}}
+      <div class="beside search-row">
+        {{<product_shot name="detail-search" class="close" dark={true} alt="A search for “relase notes” that shows results for “release notes”, with the matching words highlighted." />}}
         <div>
-          <h3>No bill per person</h3>
-          <p>Sideporch is free and open source under the MIT license. Invite fifty people or five thousand; the cost is the small server it runs on.</p>
-        </div>
-        <div>
-          <h3>Your history stays yours</h3>
-          <p>No message limits and no history that disappears after 90 days. Everything lives in one directory on your server, and a backup is one file you can download.</p>
-        </div>
-        <div>
-          <h3>Nothing else to run</h3>
-          <p>One program, no database server, no mail server, no containers to wire together. Updates are signed, and Sideporch can install them for you.</p>
-        </div>
-        <div>
-          <h3>Familiar from minute one</h3>
-          <p>Channels, threads, mentions, reactions and search work the way people know from Slack. It installs on phones like an app, with notifications.</p>
+          <h3>Search that forgives a typo</h3>
+          <p>Type “relase notes” and find the release notes. Sideporch learns the words your group uses, and filters narrow the results by person, channel, date or file.</p>
         </div>
       </div>
     </section>
 
-    <section id="features" class="features" aria-labelledby="features-title">
-      <h2 id="features-title">Everything people expect from team chat, and nothing to rent</h2>
-      <div class="groups">
+    <section class="for-teams" aria-labelledby="teams-title">
+      <div class="beside flip">
         <div>
-          <h3>Talk the way you're used to</h3>
-          <ul>
-            <li><strong>Channels, threads and direct messages</strong>, with mentions, reactions, pins and saved messages.</li>
-            <li><strong>Polls</strong> where people pick one, pick several, or rank the options to find what most can live with.</li>
-            <li><strong>Search</strong> with <code>from:</code>, <code>in:</code>, <code>has:file</code> and dates, that fixes typos from your own words.</li>
-            <li><strong>Read aloud and dictate</strong> in 31 languages, with voices that run on your server.</li>
-            <li><strong>Reminders, scheduled messages</strong>, link previews, GIFs, Markdown and diagrams.</li>
-            <li><strong>Statistics</strong>: messages per day, the busiest channels, and who writes most, from public channels only.</li>
-            <li><strong>Connect with other Sideporch servers</strong> to share channels and write to people there, like Slack Connect.</li>
+          <h2 id="teams-title">For a team that's tired of paying per person</h2>
+          <p>Fifty people cost the same as five: the price of the small server it runs on.</p>
+          <ul class="points">
+            <li><strong>Bring your Slack history.</strong> <a href="{{ get_url(path='@/docs/community/connect/move-from-slack.md') }}">Import an export</a> with its channels, threads and reactions.</li>
+            <li><strong>Keep your tools.</strong> Monitors and CI that post to Slack webhooks <a href="{{ get_url(path='@/docs/integrations/incoming-webhooks.md') }}">work unchanged</a>.</li>
+            <li><strong>Automate the routine.</strong> Write <a href="{{ get_url(path='@/docs/integrations/automations/_index.md') }}">automations</a> in Lua or Morrow in the browser, and test them before they run.</li>
           </ul>
         </div>
-        <div>
-          <h3>Simple to run yourself</h3>
-          <ul>
-            <li><strong>One program, one folder.</strong> No database server, no mail server, nothing else to install.</li>
-            <li><strong>Signed updates, installed for you.</strong> Admins hear about new releases, security fixes first, and Sideporch can install them itself. Your data moves along, and a copy is kept first.</li>
-            <li><strong>Backups</strong> from the browser or on a schedule; restoring is one command.</li>
-            <li><strong>Bring your Slack history</strong>: channels, threads and reactions come along.</li>
-            <li><strong>Webhooks and Lua automations</strong> for monitors, CI and bots; Slack-style webhooks work unchanged. Share automations with other servers as a file.</li>
-          </ul>
-        </div>
-        <div>
-          <h3>Ready for a public community</h3>
-          <ul>
-            <li><strong>Open sign-up</strong>, or requests a moderator approves, with rules people agree to.</li>
-            <li><strong>Trust levels</strong>: newcomers earn uploads, links and more by taking part.</li>
-            <li><strong>Roles and permissions</strong>, like moderators or who may upload files.</li>
-            <li><strong>Passkeys, authenticator apps</strong> and email sign-in links, and a policy that requires them.</li>
-            <li><strong>Reports and time-outs</strong> so moderators can act quickly.</li>
-          </ul>
-        </div>
+        {{<product_shot name="detail-approval" class="close" dark={true} alt="A thread in the deploys channel: Mo asks to deploy version 2.3.0, and a bot answers with an Approve and a Cancel button." caption="An automation asks for approval before a deploy." />}}
       </div>
     </section>
 
-    {# Screenshots live in a directory per version; see data/screenshots.toml. #}
-    {% set screenshots = load_data(path="data/screenshots.toml") %}
-    {% set img = "img/" ~ screenshots.version ~ "/" %}
-    {% set m_channel = get_image_metadata(path=img ~ "channel.webp") %}{% set m_deploys = get_image_metadata(path=img ~ "deploys.webp") %}{% set m_search = get_image_metadata(path=img ~ "search.webp") %}{% set m_switcher = get_image_metadata(path=img ~ "switcher.webp") %}{% set m_moderation = get_image_metadata(path=img ~ "moderation.webp") %}{% set m_automation = get_image_metadata(path=img ~ "automation.webp") %}{% set m_phones = get_image_metadata(path=img ~ "phones.webp") %}{% set m_statistics = get_image_metadata(path=img ~ "statistics.webp") %}{% set m_import = get_image_metadata(path=img ~ "automation-import.webp") %}
-    <section class="gallery" aria-label="Screenshots">
-      <figure class="wide">
-        <a href="{{ get_url(path=img ~ 'channel.webp') }}" data-zoom data-zoom-dark="{{ get_url(path=img ~ 'channel-dark.webp') }}"><picture><source media="(prefers-color-scheme: dark)" srcset="{{ get_url(path=img ~ 'channel-dark.webp') }}"><img src="{{ get_url(path=img ~ 'channel.webp') }}" alt="A Sideporch channel with a thread open on the right: messages with reactions, a checklist, and a ranked poll showing which restaurant leads after three rounds." width="{{ m_channel.width }}" height="{{ m_channel.height }}" loading="lazy" decoding="async"></picture></a>
-        <figcaption>A channel with a thread open, and a ranked poll finding where the team celebrates.</figcaption>
-      </figure>
-      <figure>
-        <a href="{{ get_url(path=img ~ 'deploys.webp') }}" data-zoom><picture><img src="{{ get_url(path=img ~ 'deploys.webp') }}" alt="A deploys channel with alerts from a monitor, a Mermaid diagram and an approval button." width="{{ m_deploys.width }}" height="{{ m_deploys.height }}" loading="lazy" decoding="async"></picture></a>
-        <figcaption>Alerts from your monitors next to the people who fix them.</figcaption>
-      </figure>
-      <figure>
-        <a href="{{ get_url(path=img ~ 'search.webp') }}" data-zoom><picture><img src="{{ get_url(path=img ~ 'search.webp') }}" alt="Search for “relase notes”, corrected to “release notes”, with the matching message highlighted and filter shortcuts." width="{{ m_search.width }}" height="{{ m_search.height }}" loading="lazy" decoding="async"></picture></a>
-        <figcaption>Search that fixes typos from your team's own words, with filters one click away.</figcaption>
-      </figure>
-      <figure>
-        <a href="{{ get_url(path=img ~ 'switcher.webp') }}" data-zoom><picture><img src="{{ get_url(path=img ~ 'switcher.webp') }}" alt="The quick switcher, opened with Cmd+K over a channel, filtering channels as you type." width="{{ m_switcher.width }}" height="{{ m_switcher.height }}" loading="lazy" decoding="async"></picture></a>
-        <figcaption>Jump to any channel, person or page with ⌘K.</figcaption>
-      </figure>
-      <figure>
-        <a href="{{ get_url(path=img ~ 'moderation.webp') }}" data-zoom><picture><img src="{{ get_url(path=img ~ 'moderation.webp') }}" alt="The moderation page: someone asking to join, and a reported spam message with buttons to delete it or dismiss the report." width="{{ m_moderation.width }}" height="{{ m_moderation.height }}" loading="lazy" decoding="async"></picture></a>
-        <figcaption>Moderation for public communities: sign-up requests, reports and time-outs.</figcaption>
-      </figure>
-      <figure class="wide">
-        <a href="{{ get_url(path=img ~ 'automation.webp') }}" data-zoom><picture><img src="{{ get_url(path=img ~ 'automation.webp') }}" alt="The automation editor with a Lua script that asks for deploy approvals." width="{{ m_automation.width }}" height="{{ m_automation.height }}" loading="lazy" decoding="async"></picture></a>
-        <figcaption>Automations in Lua, written, checked and tested in the browser.</figcaption>
-      </figure>
-      <figure>
-        <a href="{{ get_url(path=img ~ 'statistics.webp') }}" data-zoom><picture><img src="{{ get_url(path=img ~ 'statistics.webp') }}" alt="The statistics page: messages per day over 30 days, the busiest channels, and who wrote the most and got the most reactions." width="{{ m_statistics.width }}" height="{{ m_statistics.height }}" loading="lazy" decoding="async"></picture></a>
-        <figcaption>Statistics for the community: how much is said, where, and by whom.</figcaption>
-      </figure>
-      <figure>
-        <a href="{{ get_url(path=img ~ 'automation-import.webp') }}" data-zoom><picture><img src="{{ get_url(path=img ~ 'automation-import.webp') }}" alt="Importing automations: a preview of each script, what it needs, and whether its name is taken." width="{{ m_import.width }}" height="{{ m_import.height }}" loading="lazy" decoding="async"></picture></a>
-        <figcaption>Share automations: export them from one server, preview and import them on another.</figcaption>
-      </figure>
-      <figure class="phones">
-        <a href="{{ get_url(path=img ~ 'phones.webp') }}" data-zoom><picture><img src="{{ get_url(path=img ~ 'phones.webp') }}" alt="Sideporch on two phones: the channel list, and a thread." width="{{ m_phones.width }}" height="{{ m_phones.height }}" loading="lazy" decoding="async"></picture></a>
-        <figcaption>On phones it installs like an app, with notifications.</figcaption>
-      </figure>
-      <p class="gallery-version">Screenshots of Sideporch {{ screenshots.version }}.</p>
+    <section class="for-groups" aria-labelledby="groups-title">
+      <div class="yard">
+        <div>
+          <h2 id="groups-title">A private place for your family or club</h2>
+          <p>Send an invite link and people are in. Nobody needs an email address.</p>
+          {{<product_shot name="detail-invite" class="close" dark={true} alt="An invite link ready to copy, with how often it was used and when it expires." />}}
+          <p>It installs from the browser like an app, on iPhone and Android, and your server sends the <a href="{{ get_url(path='@/docs/using/phones.md') }}">notifications</a> itself. The app has no analytics.</p>
+        </div>
+        {{<product_shot name="phone" class="handset" dark={true} alt="Sideporch on a phone: a garden club's thread about swapping tomato seedlings." />}}
+      </div>
+      <p class="aside">Running a public community instead? Open sign-up, trust levels, reports and time-outs <a href="{{ get_url(path='@/docs/community/people/moderation.md') }}">are built in</a>.</p>
     </section>
+  </div>
 
-    <section class="compare" aria-labelledby="compare-title">
-      <h2 id="compare-title">How it compares</h2>
-      <div class="table-wrap" tabindex="0" role="group" aria-label="Chat features">
+  <section class="care" aria-labelledby="care-title">
+    <div class="care-inner">
+      <div class="intro">
+        <h2 id="care-title">One folder to look after</h2>
+        <p>Sideporch is a single program. Everything your group writes and uploads goes into one folder beside it, so you can always see what you have, copy it, and take it with you.</p>
+      </div>
+      <div class="folder">
+        <p class="folder-name">sideporch-data/</p>
+        <dl>
+          <div><dt>sideporch.db</dt><dd>People, channels and messages, in a plain SQLite database any tool can read.</dd></div>
+          <div><dt>files/</dt><dd>Uploaded files and pictures.</dd></div>
+          <div><dt>secret.key</dt><dd>The key that encrypts stored secrets, such as API tokens.</dd></div>
+          <div><dt>upgrade-backups/</dt><dd>A copy of the database from before each upgrade.</dd></div>
+        </dl>
+      </div>
+      <div class="chores">
+        <div>
+          <h3>Updates</h3>
+          <p>Admins hear about new releases, and Sideporch can install them. It only accepts a download signed with its release key. <a href="{{ get_url(path='@/docs/get-started/update.md') }}">How updates work</a></p>
+        </div>
+        <div>
+          <h3>Backups</h3>
+          <p>Download one file from the browser, or have one written every day. Restoring takes one command. <a href="{{ get_url(path='@/docs/community/server/backups.md') }}">Back up and restore</a></p>
+        </div>
+        <div>
+          <h3>Security</h3>
+          <p>Passkeys and authenticator apps are built in. The code is open, and the documentation says what is protected and what isn't. <a href="{{ get_url(path='@/docs/under-the-hood/security.md') }}">Security in detail</a></p>
+        </div>
+      </div>
+      <div class="size" role="group" aria-labelledby="size-title">
+        <div>
+          <h3 id="size-title">A small server is plenty</h3>
+          <p>These are load tests with everyone online and posting every two minutes. Plan with a quarter of it on a real server: a Raspberry Pi still serves a thousand people. <a href="{{ get_url(path='@/docs/community/server/server-size.md') }}">How it was measured</a></p>
+        </div>
         <table>
-          <thead>
-            <tr><th scope="col">Feature</th><th scope="col">Sideporch</th><th scope="col">Slack</th><th scope="col">Discord</th><th scope="col">Mattermost</th><th scope="col">Zulip</th></tr>
-          </thead>
+          <caption class="sr-only">People online at once, by server size</caption>
+          <thead class="sr-only"><tr><th scope="col">Server</th><th scope="col">People online at once</th></tr></thead>
           <tbody>
-            <tr><th scope="row">Runs on your own server</th><td>Yes</td><td>No</td><td>No</td><td>Yes</td><td>Yes</td></tr>
-            <tr><th scope="row">Open source</th><td>Yes, MIT</td><td>No</td><td>No</td><td>Yes</td><td>Yes</td></tr>
-            <tr><th scope="row">What running it takes</th><td>One program</td><td>Nothing: hosted</td><td>Nothing: hosted</td><td>Server and PostgreSQL</td><td>Server, PostgreSQL, RabbitMQ, Redis, memcached</td></tr>
-            <tr><th scope="row">Cost</th><td>Your server</td><td>Per person, per month</td><td>Free, paid extras</td><td>Free edition, paid plans per person</td><td>Free to host, paid cloud and support</td></tr>
-            <tr><th scope="row">Brings your Slack history</th><td>Yes</td><td>It's where it is</td><td>No</td><td>Yes</td><td>Yes</td></tr>
+            <tr style="--share: 35.7%"><th scope="row">½ CPU, 512 MB</th><td><span>4,000 people</span></td></tr>
+            <tr style="--share: 64.3%"><th scope="row">1 CPU, 1 GB</th><td><span>7,200 people</span></td></tr>
+            <tr style="--share: 100%"><th scope="row">2 CPUs, 2 GB</th><td><span>11,200 people</span></td></tr>
           </tbody>
         </table>
       </div>
-      <p class="compare-note">As of September 2026. Slack's free plan shows the last 90 days of messages. Mattermost and Zulip are mature and do more, such as calls; Sideporch aims to be the one that's simplest to run. <a href="{{ get_url(path='@/docs/get-started/what-is-sideporch.md') }}">What Sideporch is, and isn't</a></p>
-    </section>
+    </div>
+  </section>
 
-    <section class="size" aria-labelledby="size-title">
-      <div>
-        <h2 id="size-title">A small server is plenty</h2>
-        <p>In load tests, everyone was online at once and posted every two minutes; a message only counted if it reached everyone within a second. Plan with a quarter of this on slower real servers: a Raspberry Pi still serves a thousand people.</p>
-        <p><a href="{{ get_url(path='@/docs/community/server/server-size.md') }}">How it was measured</a></p>
+  <div class="landing">
+    <section class="fit" aria-labelledby="fit-title">
+      <div class="intro">
+        <h2 id="fit-title">When something else fits better</h2>
+        <p>Sideporch is young, and it doesn't do everything. Look elsewhere if one of these matters to you.</p>
       </div>
-      <table>
-        <caption class="sr-only">People online at once, by server size</caption>
-        <thead><tr><th scope="col">Server</th><th scope="col">People online at once</th></tr></thead>
-        <tbody>
-          <tr><td>½ CPU, 512 MB</td><td>4,000</td></tr>
-          <tr><td>1 CPU, 1 GB</td><td>7,200</td></tr>
-          <tr><td>2 CPUs, 2 GB</td><td>11,200</td></tr>
-        </tbody>
-      </table>
+      <dl>
+        <div><dt>You need voice or video calls</dt><dd>Sideporch has none yet. Mattermost and Zulip are mature, can also run on your server, and do more, such as calls.</dd></div>
+        <div><dt>Nobody wants to look after a server</dt><dd>Slack and Discord run everything for you. Somebody in your group has to keep a Sideporch server on.</dd></div>
+        <div><dt>The server must not be able to read messages</dt><dd>Messages aren't end-to-end encrypted. Whoever runs the server can read them.</dd></div>
+        <div><dt>You are tens of thousands of people</dt><dd>Sideporch runs on one server. That is plenty for a company of a few thousand.</dd></div>
+        <div><dt>You need something that has settled</dt><dd>Expect rough edges, and breaking changes before 1.0. The <a href="{{ config.extra.repo }}/releases">release notes</a> say what changed.</dd></div>
+      </dl>
     </section>
 
     <section id="install" class="install" aria-labelledby="install-title">
-      <h2 id="install-title">Set it up in three steps</h2>
+      <div class="intro">
+        <h2 id="install-title">Set it up</h2>
+        <p>You need a machine with Linux or macOS, or anything that runs Docker. For phone notifications, add a domain name with HTTPS.</p>
+      </div>
       <ol class="steps">
         <li>
           <h3>Install it</h3>
-          <p>On a server, use the install script: it checks the download and puts one file in place. Every release has static binaries for Linux and macOS, on x86-64 and ARM.</p>
-          <dl class="ways">
-            <dt>Script <span class="tag-rec">for servers</span></dt><dd><code tabindex="0">curl -fsSL https://raw.githubusercontent.com/niklas-heer/sideporch/main/install.sh | sh</code></dd>
-            <dt>Docker</dt><dd><code tabindex="0">docker run -d -p 8080:8080 -v sideporch:/data ghcr.io/niklas-heer/sideporch</code></dd>
-            <dt>Homebrew</dt><dd><code tabindex="0">brew install niklas-heer/tap/sideporch</code></dd>
-            <dt>Nix</dt><dd><code tabindex="0">nix run github:niklas-heer/sideporch</code></dd>
-          </dl>
+          <div>
+          <p id="one-script">On a server, the install script checks the download and puts one file in place:</p>
+          <div class="copyline">
+            <code tabindex="0" aria-labelledby="one-script">curl -fsSL https://raw.githubusercontent.com/niklas-heer/sideporch/main/install.sh | sh</code>
+            <button type="button" data-copy="curl -fsSL https://raw.githubusercontent.com/niklas-heer/sideporch/main/install.sh | sh">Copy</button>
+          </div>
+          <p id="one-docker">With Docker, this starts it on your own computer too:</p>
+          <div class="copyline">
+            <code tabindex="0" aria-labelledby="one-docker">docker run -p 8080:8080 -v sideporch:/data ghcr.io/niklas-heer/sideporch</code>
+            <button type="button" data-copy="docker run -p 8080:8080 -v sideporch:/data ghcr.io/niklas-heer/sideporch">Copy</button>
+          </div>
+          <p>Homebrew, Nix and Arch packages are in the <a href="{{ get_url(path='@/docs/get-started/install.md') }}">install guide</a>.</p>
+          </div>
         </li>
         <li>
           <h3>Open it and become the admin</h3>
-          <p>The first person to open it creates the admin account. Put it behind HTTPS with Caddy or your usual proxy so phones get notifications and passkeys work. <a href="{{ get_url(path='@/docs/get-started/run-on-a-server.md') }}">How to run it on a server</a></p>
+          <div>
+          <p>The first person to open it creates the admin account. The guide to <a href="{{ get_url(path='@/docs/get-started/run-on-a-server.md') }}">running it on a server</a> covers starting it at boot and HTTPS.</p>
+          </div>
         </li>
         <li>
-          <h3>Bring people in</h3>
-          <p>Share invite links, or open sign-up for a community. Nobody needs an email address unless you want sign-in links.</p>
+          <h3>Invite people</h3>
+          <div>
+          <p>Send an invite link, or <a href="{{ get_url(path='@/docs/community/people/sign-up-and-trust.md') }}">open sign-up</a> for a community.</p>
+          </div>
         </li>
       </ol>
-      <p class="more">Curious how it works? <a href="{{ get_url(path='@/docs/under-the-hood/_index.md') }}">Under the hood</a> explains the design with diagrams. The <a href="{{ get_url(path='@/docs/_index.md') }}">documentation</a> covers the rest: <a href="{{ get_url(path='@/docs/get-started/update.md') }}">updates</a>, <a href="{{ get_url(path='@/docs/community/server/backups.md') }}">backups</a>, <a href="{{ get_url(path='@/docs/community/connect/move-from-slack.md') }}">moving from Slack</a> and <a href="{{ get_url(path='@/docs/integrations/automations/_index.md') }}">automations</a>. Sideporch is young; expect rough edges before 1.0, and read the <a href="https://github.com/niklas-heer/sideporch/releases">release notes</a> for what changed.</p>
     </section>
 
     <section class="faq" aria-labelledby="faq-title">
@@ -206,36 +183,30 @@
           <p>Yes. It's open source under the MIT license, with no paid edition and no limits on people or messages. You pay for the server it runs on, which can be a small VPS, a home server or a Raspberry Pi.</p>
         </details>
         <details>
-          <summary>Who is it for?</summary>
-          <p>Teams that want Slack's way of working without the per-person bill, clubs and families who want a private place to talk, and public communities that need sign-up, trust levels and moderation. <a href="{{ get_url(path='@/docs/get-started/what-is-sideporch.md') }}">What Sideporch is</a></p>
+          <summary>Does it send anything to anyone else?</summary>
+          <p>Your chat history stays on your server, and the app has no analytics. It asks GitHub for new releases, which you can switch off, and fetches link previews and GIFs only if you let it.</p>
         </details>
         <details>
-          <summary>What do I need to run it?</summary>
-          <p>A machine with Linux or macOS, or anything that runs Docker, and a domain name for HTTPS, which phones need for notifications and passkeys. Half a CPU and 512 MB serve thousands of people. <a href="{{ get_url(path='@/docs/get-started/run-on-a-server.md') }}">Run it on a server</a></p>
-        </details>
-        <details>
-          <summary>Can we move over from Slack?</summary>
-          <p>Yes. Import a Slack export with channels, threads, direct messages and reactions, and keep using the webhooks your tools already send. <a href="{{ get_url(path='@/docs/community/connect/move-from-slack.md') }}">Move from Slack</a></p>
-        </details>
-        <details>
-          <summary>Does it work on phones?</summary>
-          <p>Yes. Sideporch installs from the browser like an app on iPhone and Android, with push notifications sent straight from your server. <a href="{{ get_url(path='@/docs/using/phones.md') }}">Phones and notifications</a></p>
-        </details>
-        <details>
-          <summary>Is my data private?</summary>
-          <p>Your chat history stays on your server. The self-hosted app has no analytics. It asks GitHub for new releases, which you can switch off, and fetches link previews and GIFs only if you let it. <a href="{{ get_url(path='@/docs/under-the-hood/security.md') }}">Security</a></p>
-        </details>
-        <details>
-          <summary>Is it ready for us?</summary>
-          <p>Sideporch is young. It works end to end and is tested thoroughly, but expect rough edges and breaking changes before 1.0. Keep backups, and read the release notes before updating.</p>
+          <summary>Can two servers talk to each other?</summary>
+          <p>Yes. <a href="{{ get_url(path='@/docs/community/connect/other-servers.md') }}">Connect two Sideporch servers</a> to share channels and write to people on the other one, like Slack Connect.</p>
         </details>
         <details>
           <summary>How do we leave, if we want to?</summary>
-          <p>Everything is in one data directory, and the database is plain SQLite that any tool can read. A backup is one archive you can download from the browser. <a href="{{ get_url(path='@/docs/community/server/backups.md') }}">Backups</a></p>
+          <p>Take the folder with you. The database is plain SQLite, and a backup is one archive you can download from the browser.</p>
         </details>
       </div>
     </section>
+  </div>
   </main>
+{% endblock %}
+{% block closing %}
+  <section class="closing" aria-labelledby="closing-title">
+    <h2 id="closing-title">See if it suits your group</h2>
+    <p class="cta">
+      <a class="button primary" href="{{ config.extra.demo }}">Open the live demo</a>
+      <a class="button" href="{{ get_url(path='@/docs/get-started/what-is-sideporch.md') }}">Read what it is, and isn't</a>
+    </p>
+  </section>
 {% endblock %}
 {% block homepage_notice %}
     <p>We count daily visits, replies and votes on this page and clicks to install, open the live demo, read the docs or visit GitHub. Your words and rankings stay in this tab. <a href="https://nheer.io/?v=1">More projects</a></p>

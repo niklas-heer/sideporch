@@ -29,7 +29,9 @@ To look at a build with a plain static server, give it the address:
   `{{<shot name="search" alt="…" caption="…" />}}` and
   `{% <note kind="tip"> %}…{% </note> %}` (`kind` is `info`, `tip` or `warning`),
   and diagrams in Mermaid's language: `{% <diagram caption="…"> %}…{% </diagram> %}`
-  (no blank lines inside). `site.js` draws them with the Mermaid build
+  (no blank lines inside). The landing page uses `product_shot`, which can swap
+  in a close-up on phones. `partials/hills.html` and `partials/boards.html` are
+  the scene behind the sample chat. `site.js` draws the diagrams with the Mermaid build
   Sideporch ships; `vendor.sh` unpacks it into `static/vendor/` before each
   build and preview.
 - `static/`: the stylesheet, `chat.js` (the sample chat), `site.js` (copy buttons,
@@ -37,8 +39,14 @@ To look at a build with a plain static server, give it the address:
   `img/<version>/`, where every screenshot lives, named after the version it
   shows (`data/screenshots.toml`; `mise run screenshots` retakes them and
   updates it). The README uses them too.
-  `og.png` is the 1200×630 picture link previews show; remake it when the
-  look or the channel screenshot changes a lot.
+  `header.webp` and `header-dark.webp` are the README's header, and `og.png`
+  is the 1200×630 picture link previews show. All three come from
+  `scripts/pictures.html`, which reuses this site's stylesheet, the porch and a
+  close-up from the screenshots. `mise run pictures` remakes them, and
+  `mise run screenshots` does so at its end.
+
+The colours at the top of `static/style.css` are the default theme's, from
+`src/themes.rs`. Change both together.
 
 ## Sample chat and daily totals
 
@@ -56,7 +64,7 @@ If you change the sample ballots, check the tally against
 Only the homepage on sideporch.app sends counts. A visible page counts
 `view` once. Adding a local reply counts `reply` and casting a ballot counts
 `vote`. Links to the live demo, documentation and repository count `demo`,
-`docs` and `github`. Opening installation instructions or copying the Docker
+`docs` and `github`. Opening installation instructions or copying an install
 command counts `install`. Each action counts at most once per page load.
 Browser automation, Do Not Track and Global Privacy Control skip counting.
 

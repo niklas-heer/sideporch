@@ -44,3 +44,25 @@
 <figcaption>{% if caption %}{{ caption | markdown(inline=true) | safe }} {% endif %}<span class="shot-version">Sideporch {{ version }}</span></figcaption>
 </figure>
 {% endcomponent shot %}
+
+{# A product picture on the landing page, from static/img/<version>/. With
+   zoom=true it opens large; close-ups are shown at a readable size already.
+   small names a close-up that takes its place on phones. #}
+{% component product_shot(name: string, alt: string, class: string = "", caption: string = "", dark: bool = false, zoom: bool = false, small: string = "") %}
+{%- set screenshots = load_data(path="data/screenshots.toml") -%}
+{%- set dir = "img/" ~ screenshots.version ~ "/" -%}
+{%- set meta = get_image_metadata(path=dir ~ name ~ ".webp") -%}
+{%- set src = get_url(path=dir ~ name ~ ".webp") -%}
+<figure class="picture {{ class }}">
+{%- if zoom %}<a href="{{ src }}" data-zoom{% if dark %} data-zoom-dark="{{ get_url(path=dir ~ name ~ '-dark.webp') }}"{% endif %}>{% endif -%}
+<picture>
+{%- if small %}{% set m = get_image_metadata(path=dir ~ small ~ ".webp") %}
+<source media="(max-width: 40rem) and (prefers-color-scheme: dark)" srcset="{{ get_url(path=dir ~ small ~ '-dark.webp') }}" width="{{ m.width }}" height="{{ m.height }}">
+<source media="(max-width: 40rem)" srcset="{{ get_url(path=dir ~ small ~ '.webp') }}" width="{{ m.width }}" height="{{ m.height }}">
+{%- endif %}
+{%- if dark %}<source media="(prefers-color-scheme: dark)" srcset="{{ get_url(path=dir ~ name ~ '-dark.webp') }}">{% endif -%}
+<img src="{{ src }}" alt="{{ alt }}" width="{{ meta.width }}" height="{{ meta.height }}" loading="lazy" decoding="async"></picture>
+{%- if zoom %}</a>{% endif -%}
+{%- if caption %}<figcaption>{{ caption }}</figcaption>{% endif -%}
+</figure>
+{% endcomponent product_shot %}
