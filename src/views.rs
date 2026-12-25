@@ -11,7 +11,8 @@ use crate::{
     markup::{self, Context},
     quotes::{Original, Quote},
     store::{
-        Author, Channel, ChannelKind, FileRef, Gif, Invite, Message, Sidebar, SidebarItem, User,
+        Author, Channel, ChannelKind, FileRef, Gif, Hears, Invite, Message, Sidebar, SidebarItem,
+        User,
     },
     themes::Choice,
     webhook::Attachment,
@@ -840,12 +841,13 @@ pub fn channel_page(shell: &Shell<'_>, view: &ChannelView<'_>) -> Markup {
                     @if view.pins > 0 { span { (view.pins) } }
                 }
                 @if channel.kind != ChannelKind::Direct {
+                    @let muted = channel.hears == Hears::Nothing;
                     form method="post" action={ "/c/" (channel.id) "/mute" } {
-                        button type="submit" aria-pressed=(if channel.muted { "true" } else { "false" })
+                        button type="submit" aria-pressed=(if muted { "true" } else { "false" })
                             class="rounded-lg p-2 text-muted hover:bg-screen hover:text-ink aria-pressed:text-amber-700 dark:text-haint dark:hover:bg-night-2 dark:aria-pressed:text-lamp"
-                            aria-label=(if channel.muted { "Unmute channel" } else { "Mute channel" })
-                            title=(if channel.muted { "Muted: no unread marks or @channel notifications. Click to unmute." } else { "Mute: no unread marks or @channel notifications" }) {
-                            (icon(if channel.muted { icons::BELL_SLASH } else { icons::BELL }, "h-5 w-5"))
+                            aria-label=(if muted { "Unmute channel" } else { "Mute channel" })
+                            title=(if muted { "Muted: no unread marks or @channel notifications. Click to unmute." } else { "Mute: no unread marks or @channel notifications" }) {
+                            (icon(if muted { icons::BELL_SLASH } else { icons::BELL }, "h-5 w-5"))
                         }
                     }
                     a href={ "/c/" (channel.id) "/settings" } class="rounded-lg p-2 text-muted hover:bg-screen hover:text-ink dark:text-haint dark:hover:bg-night-2"

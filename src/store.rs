@@ -31,14 +31,37 @@ pub struct Channel {
     pub topic: String,
     /// The reader left this public channel, so it is not in their sidebar.
     pub left: bool,
-    /// The reader muted it.
-    pub muted: bool,
+    /// What of it reaches the reader.
+    pub hears: Hears,
     pub created_by: Option<i64>,
     /// Who may start threads, reply and react.
     pub posting: Posting,
     /// Whether the reader manages it: they are listed as a manager, or an
     /// admin.
     pub manager: bool,
+}
+
+/// What of a channel notifies someone, besides their own threads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Hears {
+    /// Every post, mentions or not.
+    Every,
+    /// Posts that mention or quote them, and `@channel`.
+    #[default]
+    Mentions,
+    /// Muted: only mentions by name, and no unread marks.
+    Nothing,
+}
+
+impl Hears {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "every" => Some(Self::Every),
+            "mentions" => Some(Self::Mentions),
+            "nothing" => Some(Self::Nothing),
+            _ => None,
+        }
+    }
 }
 
 /// Who may do something in a channel.
@@ -796,7 +819,7 @@ pub fn channel_for(conn: &Connection, channel_id: i64, user_id: i64) -> AppResul
             &format!(
                 "SELECT c.id, c.kind, c.name, c.topic,
                     (SELECT COUNT(*) FROM channel_members g WHERE g.channel_id = c.id),
-                    c.private, COALESCE(p.hidden, 0), COALESCE(p.muted, 0), c.created_by,
+                    c.private, COALESCE(p.hidden, 0), COALESCE(p.muted, 0), COALESCE(p.every, 0), c.created_by,
                     c.post_policy, c.reply_policy, c.react_policy,
                     COALESCE((SELECT is_admin FROM users WHERE id = ?2), 0)
                         OR EXISTS (SELECT 1 FROM channel_managers cm2 WHERE cm2.channel_id = c.id AND cm2.user_id = ?2)
@@ -826,19 +849,23 @@ pub fn channel_for(conn: &Connection, channel_id: i64, user_id: i64) -> AppResul
                     people,
                     topic: row.get(3)?,
                     left: row.get(6)?,
-                    muted: row.get(7)?,
-                    created_by: row.get(8)?,
+                    hears: match (row.get(7)?, row.get(8)?) {
+                        (true, _) => Hears::Nothing,
+                        (false, true) => Hears::Every,
+                        (false, false) => Hears::Mentions,
+                    },
+                    created_by: row.get(9)?,
                     // Direct conversations have no rules.
                     posting: if kind == ChannelKind::Direct {
                         Posting::default()
                     } else {
                         Posting {
-                            post: Policy::parse(&row.get::<_, String>(9)?).unwrap_or_default(),
-                            reply: Policy::parse(&row.get::<_, String>(10)?).unwrap_or_default(),
-                            react: Policy::parse(&row.get::<_, String>(11)?).unwrap_or_default(),
+                            post: Policy::parse(&row.get::<_, String>(10)?).unwrap_or_default(),
+                            reply: Policy::parse(&row.get::<_, String>(11)?).unwrap_or_default(),
+                            react: Policy::parse(&row.get::<_, String>(12)?).unwrap_or_default(),
                         }
                     },
-                    manager: row.get(12)?,
+                    manager: row.get(13)?,
                 })
             },
         )
@@ -1018,6 +1045,26 @@ pub fn set_channel_muted(
         "INSERT INTO channel_prefs (user_id, channel_id, muted) VALUES (?1, ?2, ?3)
          ON CONFLICT (user_id, channel_id) DO UPDATE SET muted = excluded.muted",
         params![user_id, channel_id, muted],
+    )?;
+    Ok(())
+}
+
+/// Sets what of a channel notifies someone.
+pub fn set_channel_hears(
+    conn: &Connection,
+    user_id: i64,
+    channel_id: i64,
+    hears: Hears,
+) -> AppResult<()> {
+    conn.execute(
+        "INSERT INTO channel_prefs (user_id, channel_id, muted, every) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT (user_id, channel_id) DO UPDATE SET muted = excluded.muted, every = excluded.every",
+        params![
+            user_id,
+            channel_id,
+            hears == Hears::Nothing,
+            hears == Hears::Every
+        ],
     )?;
     Ok(())
 }
@@ -3199,7 +3246,8 @@ pub fn push_subscriptions(conn: &Connection, user_ids: &[i64]) -> AppResult<Vec<
 #[derive(Debug, Default)]
 pub struct Recipients {
     /// Push notifications: the other members of a direct conversation,
-    /// people in the thread, anyone mentioned, and whom the message quotes.
+    /// people in the thread, anyone mentioned, whom the message quotes, and
+    /// people who want to hear about every post in the channel.
     pub notify: Vec<i64>,
     /// People mentioned by name, or by `@channel` and `@here`.
     pub mentioned: Vec<i64>,
@@ -3253,6 +3301,19 @@ fn mentioned_people(conn: &Connection, message: &Message, direct: bool) -> AppRe
         }
     }
     Ok(mentioned)
+}
+
+/// People who hear about every post in a channel, until they mute or leave it.
+fn wanting_every(conn: &Connection, channel_id: i64) -> AppResult<Vec<i64>> {
+    let mut statement = conn.prepare_cached(
+        "SELECT p.user_id FROM channel_prefs p JOIN users u ON u.id = p.user_id
+         WHERE p.channel_id = ?1 AND p.every = 1 AND NOT p.muted AND NOT p.hidden
+           AND u.deactivated_at IS NULL",
+    )?;
+    let people = statement
+        .query_map([channel_id], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    Ok(people)
 }
 
 /// Works out who hears about `message`. Only people who can read the
@@ -3313,6 +3374,8 @@ pub fn recipients(
     keep(&mut quoted);
     let mut notify: Vec<i64> = if direct {
         members.unwrap_or_default()
+    } else if message.parent_id.is_none() {
+        wanting_every(conn, message.channel_id)?
     } else {
         Vec::new()
     };

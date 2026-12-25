@@ -7,7 +7,7 @@ use super::{Context, Shell, avatar, channel_label, copy_row, panel_page, section
 use crate::{
     federation::data::{Instance, Role, Share, ShareStatus},
     icons::{self, icon},
-    store::{Channel, ChannelKind, DirectoryEntry, OutgoingWebhook, Policy, User, Webhook},
+    store::{Channel, ChannelKind, DirectoryEntry, Hears, OutgoingWebhook, Policy, User, Webhook},
 };
 
 pub struct ChannelSettings<'a> {
@@ -42,6 +42,7 @@ pub fn channel_settings_page(shell: &Shell<'_>, settings: &ChannelSettings<'_>) 
                     button type="submit" class="btn shrink-0" { "Save topic" }
                 }
             }))
+            (hears_section(channel))
             @if channel.kind == ChannelKind::Private {
                 (members_section(shell, settings))
             }
@@ -54,6 +55,33 @@ pub fn channel_settings_page(shell: &Shell<'_>, settings: &ChannelSettings<'_>) 
                     button type="submit" class="btn-quiet" { (icon(icons::SIGN_OUT, "h-4 w-4")) "Leave #" (channel.name) }
                 }
             }))
+        },
+    )
+}
+
+/// What of the channel notifies the reader. It changes nothing for others.
+fn hears_section(channel: &Channel) -> Markup {
+    let choice = |value: &str, hears: Hears, label: &str, hint: &str| {
+        html! {
+            label class="flex items-start gap-3 py-1.5" {
+                input type="radio" name="hears" value=(value) checked[channel.hears == hears] class="mt-1";
+                span {
+                    span class="font-semibold" { (label) }
+                    span class="block text-sm text-muted dark:text-haint" { (hint) }
+                }
+            }
+        }
+    };
+    section(
+        "Your notifications",
+        "What this channel tells you about. Only you see this choice.",
+        &html! {
+            form method="post" action={ "/c/" (channel.id) "/hears" } {
+                (choice("every", Hears::Every, "Every new message", "Also replies in the threads you follow."))
+                (choice("mentions", Hears::Mentions, "Mentions and your threads", "Messages that mention or quote you, and replies in the threads you follow."))
+                (choice("nothing", Hears::Nothing, "Muted", "No unread marks and nothing for @channel. Your name and your threads still reach you."))
+                button type="submit" class="btn mt-3" { "Save" }
+            }
         },
     )
 }

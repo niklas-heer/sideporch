@@ -220,3 +220,56 @@ async fn the_conversation_being_read_stays_silent_everywhere() {
     s.admin.send(s.direct, "Gone?", None).await;
     assert!(sound(&mut s.tab).await.is_some());
 }
+
+#[tokio::test]
+async fn a_channel_can_notify_about_every_new_message() {
+    let mut s = setup().await;
+    let on = [("enabled", "on"), ("messages", "every"), ("sound", "knock")];
+    choose(&s.bea, &on).await;
+    let hears = format!("/c/{}/hears", s.general);
+    let settings = format!("/c/{}/settings", s.general);
+
+    let answer = s.bea.post(&hears, &[("hears", "loud")]).await;
+    assert_eq!(answer.status(), StatusCode::BAD_REQUEST);
+    assert!(
+        s.bea
+            .page(&settings)
+            .await
+            .contains(r#"name="hears" value="mentions" checked"#)
+    );
+
+    s.bea.post(&hears, &[("hears", "every")]).await;
+    assert!(
+        s.bea
+            .page(&settings)
+            .await
+            .contains(r#"name="hears" value="every" checked"#)
+    );
+    s.admin.send(s.general, "Disk almost full", None).await;
+    assert!(sound(&mut s.tab).await.is_some(), "just a message");
+    let root = last_message_id(&s.admin.page(&format!("/c/{}", s.general)).await);
+    s.admin.send(s.general, "Fixed", Some(root)).await;
+    assert_eq!(sound(&mut s.tab).await, None, "a thread she isn't in");
+    s.bea.send(s.general, "Thanks", None).await;
+    assert_eq!(sound(&mut s.tab).await, None, "her own message");
+
+    // Muting wins, and unmuting brings the choice back.
+    s.bea.post(&format!("/c/{}/mute", s.general), &[]).await;
+    s.admin.send(s.general, "Full again", None).await;
+    assert_eq!(sound(&mut s.tab).await, None, "a muted channel");
+    s.bea.post(&format!("/c/{}/mute", s.general), &[]).await;
+    s.admin.send(s.general, "And again", None).await;
+    assert!(sound(&mut s.tab).await.is_some());
+
+    // A channel she can't read stays out of reach.
+    let secret = location(
+        &s.admin
+            .post("/channels", &[("name", "secret"), ("private", "on")])
+            .await,
+    );
+    let answer = s
+        .bea
+        .post(&format!("{secret}/hears"), &[("hears", "every")])
+        .await;
+    assert_eq!(answer.status(), StatusCode::NOT_FOUND);
+}

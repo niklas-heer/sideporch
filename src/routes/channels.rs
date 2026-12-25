@@ -17,7 +17,7 @@ use crate::{
     AppState,
     auth::CurrentUser,
     error::{AppError, AppResult},
-    store::{self, ChannelKind},
+    store::{self, ChannelKind, Hears},
     views::{self, Shell},
 };
 
@@ -27,6 +27,7 @@ pub fn router() -> Router<AppState> {
         .route("/c/{channel_id}/join", post(join))
         .route("/c/{channel_id}/leave", post(leave))
         .route("/c/{channel_id}/mute", post(mute))
+        .route("/c/{channel_id}/hears", post(set_hears))
         .route("/c/{channel_id}/members", post(add_member))
         .route(
             "/c/{channel_id}/members/{user_id}/remove",
@@ -263,7 +264,7 @@ async fn mute(
 ) -> AppResult<Response> {
     let channel = managed_channel(&state, &user, channel_id).await?;
     let user_id = user.id;
-    let muted = !channel.muted;
+    let muted = channel.hears != Hears::Nothing;
     state
         .db
         .call(move |conn| store::set_channel_muted(conn, user_id, channel_id, muted))
@@ -272,6 +273,29 @@ async fn mute(
         return Ok(axum::Json(json!({ "muted": muted })).into_response());
     }
     Ok(Redirect::to(&format!("/c/{channel_id}")).into_response())
+}
+
+#[derive(Deserialize)]
+struct HearsForm {
+    hears: String,
+}
+
+/// Picks which of a channel's posts notify the reader.
+async fn set_hears(
+    user: CurrentUser,
+    State(state): State<AppState>,
+    Path(channel_id): Path<i64>,
+    Form(form): Form<HearsForm>,
+) -> AppResult<Redirect> {
+    managed_channel(&state, &user, channel_id).await?;
+    let hears = Hears::parse(&form.hears)
+        .ok_or_else(|| AppError::bad_request("Pick what this channel notifies you about."))?;
+    let user_id = user.id;
+    state
+        .db
+        .call(move |conn| store::set_channel_hears(conn, user_id, channel_id, hears))
+        .await?;
+    Ok(Redirect::to(&format!("/c/{channel_id}/settings")))
 }
 
 #[derive(Deserialize)]

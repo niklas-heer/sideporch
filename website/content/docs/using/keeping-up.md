@@ -32,4 +32,12 @@ The clock next to **Send** schedules a message for later instead of sending it n
 
 ## Notifications
 
-Push notifications cover direct messages, mentions, replies that quote you and replies in your threads, and arrive while you're not looking at Sideporch. See [Phones and notifications](@/docs/using/phones.md) to turn them on. While Sideporch is open, it can play a [sound](@/docs/using/phones.md#sounds) instead. Mute noisy channels from their menu: they stay in your sidebar without notifying you. To stop notifications and sounds for a while, or every night, use [pauses and quiet hours](@/docs/using/phones.md#pauses-and-quiet-hours).
+Push notifications cover direct messages, mentions, replies that quote you and replies in your threads, and arrive while you're not looking at Sideporch. See [Phones and notifications](@/docs/using/phones.md) to turn them on. While Sideporch is open, it can play a [sound](@/docs/using/phones.md#sounds) instead.
+
+For each channel you can choose what reaches you, under **Your notifications** in the channel's settings (the gear in its header):
+
+- **Every new message**, for a channel you can't afford to miss, such as alerts.
+- **Mentions and your threads**, which is how every channel starts.
+- **Muted**, for a noisy one: it stays in your sidebar without unread marks. The bell in the channel's header does the same.
+
+To stop notifications and sounds for a while, or every night, use [pauses and quiet hours](@/docs/using/phones.md#pauses-and-quiet-hours).

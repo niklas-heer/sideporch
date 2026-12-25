@@ -20,7 +20,7 @@ Each device turns notifications on separately.
 
 ## What notifies you
 
-Direct messages, mentions, replies that quote you and replies in your threads, but not the conversation you're looking at. [Mute a channel](@/docs/using/keeping-up.md#notifications) to keep it quiet.
+Direct messages, mentions, replies that quote you and replies in your threads, but not the conversation you're looking at. For each channel you can also choose [every new message, or nothing](@/docs/using/keeping-up.md#notifications).
 
 ## Pauses and quiet hours
 

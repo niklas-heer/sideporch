@@ -944,6 +944,14 @@ CREATE INDEX users_admins ON users (id) WHERE is_admin = 1;
 CREATE INDEX custom_emoji_by_file ON custom_emoji (file_id);
 ",
     ),
+    Migration::Sql(
+        r"
+-- Per person: `every` for a channel whose every post notifies them, not
+-- only the ones that mention them.
+ALTER TABLE channel_prefs ADD COLUMN every INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX channel_prefs_every ON channel_prefs (channel_id) WHERE every = 1;
+",
+    ),
 ];
 
 /// Recreates the search index with prefix indexes, which make the prefix
