@@ -111,8 +111,11 @@ pub fn reset(conn: &mut Connection) -> AppResult<Removed> {
     )?;
     if !public {
         tx.execute(
-            "INSERT INTO channels (kind, name, created_at) VALUES ('public', 'general', ?1)",
-            [crate::now_ms()],
+            "INSERT INTO channels (id, kind, name, created_at) VALUES (?1, 'public', 'general', ?2)",
+            [
+                crate::db::next_id(&tx, crate::db::Numbered::Channels)?,
+                crate::now_ms(),
+            ],
         )?;
     }
     let after: i64 = tx.query_row("SELECT COUNT(*) FROM messages", [], |row| row.get(0))?;

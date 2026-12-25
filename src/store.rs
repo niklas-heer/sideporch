@@ -7,6 +7,7 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::{
     automations::engine::Language,
+    db::{Numbered, next_id},
     error::{AppError, AppResult},
     quotes::{Quote, Quoting},
     webhook::Attachment,
@@ -708,11 +709,11 @@ pub fn create_channel(
     created_by: i64,
     now: i64,
 ) -> AppResult<i64> {
+    let id = next_id(conn, Numbered::Channels)?;
     conn.execute(
-        "INSERT INTO channels (kind, name, private, created_by, created_at) VALUES ('public', ?1, ?2, ?3, ?4)",
-        params![name, private, created_by, now],
+        "INSERT INTO channels (id, kind, name, private, created_by, created_at) VALUES (?1, 'public', ?2, ?3, ?4, ?5)",
+        params![id, name, private, created_by, now],
     )?;
-    let id = conn.last_insert_rowid();
     if private {
         add_member(conn, id, created_by)?;
     }
@@ -1120,11 +1121,11 @@ fn open_direct(conn: &mut Connection, creator: i64, members: &[i64], now: i64) -
     let id = if let Some(id) = existing {
         id
     } else {
+        let id = next_id(&tx, Numbered::Channels)?;
         tx.execute(
-            "INSERT INTO channels (kind, dm_key, created_by, created_at) VALUES ('dm', ?1, ?2, ?3)",
-            params![key, creator, now],
+            "INSERT INTO channels (id, kind, dm_key, created_by, created_at) VALUES (?1, 'dm', ?2, ?3, ?4)",
+            params![id, key, creator, now],
         )?;
-        let id = tx.last_insert_rowid();
         for member in members {
             tx.execute(
                 "INSERT OR IGNORE INTO channel_members (channel_id, user_id) VALUES (?1, ?2)",
@@ -1632,10 +1633,11 @@ pub fn insert_message(conn: &Connection, new: &NewMessage<'_>) -> AppResult<i64>
     } else {
         Some(serde_json::to_string(new.attachments).map_err(crate::error::AppError::internal)?)
     };
+    let id = next_id(conn, Numbered::Messages)?;
     let (quotes, quoted_id) = Quoting::columns(new.quote);
     conn.execute(
-        "INSERT INTO messages (channel_id, parent_id, user_id, webhook_id, automation_id, bot_name, bot_icon_url, body, attachments, created_at, gif, poll, buttons, client_nonce, bot_id, quotes, quoted_id)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+        "INSERT INTO messages (channel_id, parent_id, user_id, webhook_id, automation_id, bot_name, bot_icon_url, body, attachments, created_at, gif, poll, buttons, client_nonce, bot_id, quotes, quoted_id, id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
         params![
             new.channel_id,
             new.parent_id,
@@ -1656,9 +1658,9 @@ pub fn insert_message(conn: &Connection, new: &NewMessage<'_>) -> AppResult<i64>
             new.bot_id,
             quotes,
             quoted_id,
+            id,
         ],
     )?;
-    let id = conn.last_insert_rowid();
     let mut searchable = vec![new.body.to_owned()];
     for (position, file_id) in (0_i64..).zip(new.files) {
         conn.execute(
@@ -2632,9 +2634,10 @@ pub fn insert_file(
     uploaded_by: i64,
     now: i64,
 ) -> AppResult<i64> {
+    let id = next_id(conn, Numbered::Files)?;
     conn.execute(
-        "INSERT INTO files (name, mime, size, data, sha256, uploaded_by, created_at, width, height)
-         VALUES (?1, ?2, ?3, X'', ?4, ?5, ?6, ?7, ?8)",
+        "INSERT INTO files (name, mime, size, data, sha256, uploaded_by, created_at, width, height, id)
+         VALUES (?1, ?2, ?3, X'', ?4, ?5, ?6, ?7, ?8, ?9)",
         params![
             file.name,
             file.kind.mime,
@@ -2644,9 +2647,10 @@ pub fn insert_file(
             now,
             file.kind.video_size.map(|(width, _)| width),
             file.kind.video_size.map(|(_, height)| height),
+            id,
         ],
     )?;
-    Ok(conn.last_insert_rowid())
+    Ok(id)
 }
 
 /// A stored file whose contents haven't been recognised.

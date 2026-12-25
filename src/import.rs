@@ -20,6 +20,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::{
+    db::{Numbered, next_id},
     error::{AppError, AppResult},
     store::{self, NewMessage},
 };
@@ -334,11 +335,11 @@ impl Importer<'_> {
                 .members
                 .iter()
                 .find_map(|member| self.people.get(member).copied());
+            let id = next_id(self.conn, Numbered::Channels)?;
             self.conn.execute(
-                "INSERT INTO channels (kind, name, private, created_by, created_at) VALUES ('public', ?1, ?2, ?3, ?4)",
-                params![name, private, creator, self.now],
+                "INSERT INTO channels (id, kind, name, private, created_by, created_at) VALUES (?1, 'public', ?2, ?3, ?4, ?5)",
+                params![id, name, private, creator, self.now],
             )?;
-            let id = self.conn.last_insert_rowid();
             let topic = [&channel.topic, &channel.purpose]
                 .into_iter()
                 .flatten()
@@ -381,11 +382,11 @@ impl Importer<'_> {
         if let Some(id) = existing {
             return Ok(Some(id));
         }
+        let id = next_id(self.conn, Numbered::Channels)?;
         self.conn.execute(
-            "INSERT INTO channels (kind, dm_key, created_by, created_at) VALUES ('dm', ?1, ?2, ?3)",
-            params![key, first, self.now],
+            "INSERT INTO channels (id, kind, dm_key, created_by, created_at) VALUES (?1, 'dm', ?2, ?3, ?4)",
+            params![id, key, first, self.now],
         )?;
-        let id = self.conn.last_insert_rowid();
         store::add_member(self.conn, id, first)?;
         store::add_member(self.conn, id, second)?;
         self.report.conversations = self.report.conversations.saturating_add(1);

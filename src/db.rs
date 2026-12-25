@@ -877,6 +877,29 @@ ALTER TABLE activity_with_quotes RENAME TO activity;
 CREATE INDEX activity_by_message ON activity (message_id);
 ",
     ),
+    Migration::Sql(
+        r"
+-- The highest id ever given out, so a new row never takes the id of a
+-- deleted one: links, read positions, connected servers and browser caches
+-- would mistake it for the old one. See next_id.
+CREATE TABLE used_ids (name TEXT PRIMARY KEY, last_id INTEGER NOT NULL) WITHOUT ROWID;
+INSERT INTO used_ids (name, last_id) VALUES
+    ('messages', MAX(COALESCE((SELECT MAX(id) FROM messages), 0),
+                     COALESCE((SELECT MAX(last_read_id) FROM reads), 0),
+                     COALESCE((SELECT MAX(last_read_id) FROM thread_reads), 0))),
+    ('channels', COALESCE((SELECT MAX(id) FROM channels), 0)),
+    ('files', COALESCE((SELECT MAX(id) FROM files), 0));
+CREATE TRIGGER messages_used_ids AFTER DELETE ON messages BEGIN
+    UPDATE used_ids SET last_id = old.id WHERE name = 'messages' AND last_id < old.id;
+END;
+CREATE TRIGGER channels_used_ids AFTER DELETE ON channels BEGIN
+    UPDATE used_ids SET last_id = old.id WHERE name = 'channels' AND last_id < old.id;
+END;
+CREATE TRIGGER files_used_ids AFTER DELETE ON files BEGIN
+    UPDATE used_ids SET last_id = old.id WHERE name = 'files' AND last_id < old.id;
+END;
+",
+    ),
 ];
 
 /// Recreates the search index with prefix indexes, which make the prefix
@@ -1045,13 +1068,39 @@ fn is_writable_dir(dir: &Path) -> bool {
 }
 
 /// A read-only connection next to the one [`connect`] opens.
-fn connect_reader(path: &Path) -> AppResult<Connection> {
+/// A connection that can't change anything.
+pub fn connect_reader(path: &Path) -> AppResult<Connection> {
     let conn = Connection::open_with_flags(
         path,
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )?;
     conn.pragma_update(None, "busy_timeout", 5000)?;
     Ok(conn)
+}
+
+/// Tables whose ids people and other servers hold on to.
+#[derive(Debug, Clone, Copy)]
+pub enum Numbered {
+    Messages,
+    Channels,
+    Files,
+}
+
+/// The id for a new row: higher than any the table has given out, deleted
+/// rows included.
+pub fn next_id(conn: &Connection, table: Numbered) -> AppResult<i64> {
+    let sql = match table {
+        Numbered::Messages => {
+            "SELECT 1 + MAX(last_id, COALESCE((SELECT MAX(id) FROM messages), 0)) FROM used_ids WHERE name = 'messages'"
+        }
+        Numbered::Channels => {
+            "SELECT 1 + MAX(last_id, COALESCE((SELECT MAX(id) FROM channels), 0)) FROM used_ids WHERE name = 'channels'"
+        }
+        Numbered::Files => {
+            "SELECT 1 + MAX(last_id, COALESCE((SELECT MAX(id) FROM files), 0)) FROM used_ids WHERE name = 'files'"
+        }
+    };
+    Ok(conn.prepare_cached(sql)?.query_row([], |row| row.get(0))?)
 }
 
 fn user_version(conn: &Connection) -> AppResult<i64> {
@@ -1175,6 +1224,29 @@ fn migrate(conn: &mut Connection, target: i64) -> AppResult<()> {
     Ok(())
 }
 
+/// Opens the database from a backup to look at it, if it is whole and this
+/// version can read it.
+pub fn open_for_restore(path: &Path) -> AppResult<Connection> {
+    let conn = connect_reader(path)?;
+    let damaged = |error: &dyn std::fmt::Display| {
+        AppError::bad_request(format!("the backup's database is damaged: {error}"))
+    };
+    let check: String = conn
+        .query_row("PRAGMA quick_check(1)", [], |row| row.get(0))
+        .map_err(|error| damaged(&error))?;
+    if check != "ok" {
+        return Err(damaged(&check));
+    }
+    let applied = user_version(&conn)?;
+    if applied == 0 || !conn.table_exists(None, "messages")? {
+        return Err(AppError::bad_request(
+            "the file is not a Sideporch database",
+        ));
+    }
+    check_not_newer(&conn, applied)?;
+    Ok(conn)
+}
+
 /// Builds a database at an old schema version, for upgrade tests.
 #[doc(hidden)]
 pub fn create_at_version(path: &Path, version: i64) -> AppResult<()> {
@@ -1228,6 +1300,37 @@ mod tests {
             .unwrap()
             .count();
         assert_eq!(copies, KEEP_COPIES);
+    }
+
+    /// Neither deleting the newest rows nor deleting a whole channel gives
+    /// an id out twice, also right after the upgrade.
+    #[test]
+    fn deleted_ids_are_never_given_out_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sideporch.db");
+        create_at_version(&path, 29).unwrap();
+        let conn = connect(&path).unwrap();
+        conn.execute_batch(
+            "INSERT INTO users (id, username, display_name, password_hash, is_admin, created_at)
+               VALUES (1, 'ada', 'Ada', 'x', 1, 0);
+             INSERT INTO channels (id, kind, name, created_at) VALUES (1, 'public', 'general', 0), (4, 'public', 'attic', 0);
+             INSERT INTO messages (id, channel_id, user_id, body, created_at) VALUES (1, 1, 1, 'a', 0), (6, 4, 1, 'b', 0);
+             INSERT INTO reads (user_id, channel_id, last_read_id) VALUES (1, 1, 9);",
+        )
+        .unwrap();
+        drop(conn);
+        drop(Db::open(&path).unwrap());
+        let conn = connect(&path).unwrap();
+        // Message 9 was read and deleted before the upgrade.
+        assert_eq!(next_id(&conn, Numbered::Messages).unwrap(), 10);
+        conn.execute_batch(
+            "INSERT INTO messages (id, channel_id, user_id, body, created_at) VALUES (12, 4, 1, 'c', 0);
+             DELETE FROM channels WHERE id = 4;",
+        )
+        .unwrap();
+        assert_eq!(next_id(&conn, Numbered::Messages).unwrap(), 13);
+        assert_eq!(next_id(&conn, Numbered::Channels).unwrap(), 5);
+        assert_eq!(next_id(&conn, Numbered::Files).unwrap(), 1);
     }
 
     #[test]
