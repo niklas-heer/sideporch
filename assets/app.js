@@ -176,8 +176,11 @@
 
   // Mermaid is large, so it loads only when a page shows a diagram.
   let mermaid = null;
+  // A diagram can name pictures and styles to load from other sites, which
+  // would tell them who reads the message. Such a diagram stays text.
+  const loadsElsewhere = /<\s*(?:img|image|link|style|iframe|video|audio|object|embed)\b|\bimg\s*:|url\s*\(|@import|themeCSS/i;
   function drawDiagrams(root) {
-    const blocks = [...root.querySelectorAll("pre.mermaid:not([data-processed])")];
+    const blocks = [...root.querySelectorAll("pre.mermaid:not([data-processed])")].filter((block) => !loadsElsewhere.test(block.textContent));
     if (blocks.length === 0) return;
     mermaid ||= new Promise((resolve, reject) => {
       const script = document.createElement("script");
