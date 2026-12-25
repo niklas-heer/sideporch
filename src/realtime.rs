@@ -311,7 +311,10 @@ impl Hub {
 enum ClientMessage {
     Read {
         channel_id: i64,
-        message_id: i64,
+        /// The newest message shown, or none when the page only shows a
+        /// thread, as on a phone.
+        #[serde(default)]
+        message_id: Option<i64>,
         /// The thread open on the page, when the reader sees its replies.
         #[serde(default)]
         thread_id: Option<i64>,
@@ -619,16 +622,21 @@ async fn mark_read(
     state: &AppState,
     user_id: i64,
     channel_id: i64,
-    message_id: i64,
+    message_id: Option<i64>,
     thread_id: Option<i64>,
 ) {
     let result = state
         .db
         .call(move |conn| {
             if store::channel_for(conn, channel_id, user_id)?.is_some() {
-                store::mark_read(conn, user_id, channel_id, message_id)?;
+                if let Some(message_id) = message_id {
+                    store::mark_read(conn, user_id, channel_id, message_id)?;
+                }
                 if let Some(root) = thread_id {
                     store::mark_thread_read_in(conn, user_id, channel_id, root)?;
+                    if message_id.is_none() {
+                        store::mark_read_but_for_thread(conn, user_id, channel_id, root)?;
+                    }
                 }
             }
             Ok(())

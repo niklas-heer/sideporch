@@ -10,8 +10,13 @@
 
 mod common;
 
-use common::{Browser, Server, admin, home_channel, invite, last_message_id, location, start};
+use std::time::Duration;
+
+use common::{
+    Browser, Server, admin, between, home_channel, invite, last_message_id, location, start,
+};
 use reqwest::StatusCode;
+use serde_json::json;
 
 /// The newest reply on a thread page.
 fn last_reply_id(page: &str) -> i64 {
@@ -365,4 +370,41 @@ async fn unfollowed_threads_leave_the_list_and_started_ones_join_it() {
         StatusCode::SEE_OTHER
     );
     assert!(!ada.page("/activity").await.contains("Plan A?"));
+}
+
+/// Whether `channel` looks unread in the sidebar.
+async fn is_unread(browser: &Browser, channel: i64) -> bool {
+    let home = browser.page("/home").await;
+    between(&home, &format!("data-channel-link=\"{channel}\""), ">").contains("data-unread")
+}
+
+#[tokio::test]
+async fn opening_a_thread_leaves_other_new_messages_unread() {
+    let server = start().await;
+    let admin = admin(&server).await;
+    let member = invite(&server, &admin, "Mo Member", "mo").await;
+    let channel = home_channel(&admin).await;
+    let root = post_root(&admin, channel, "Lunch?").await;
+    member.page(&format!("/c/{channel}")).await;
+    let thread = format!("/c/{channel}/t/{root}");
+
+    // Nothing but the thread is new, so nothing is left to read.
+    admin.send(channel, "At twelve", Some(root)).await;
+    assert!(is_unread(&member, channel).await);
+    member.page(&thread).await;
+    assert!(!is_unread(&member, channel).await);
+
+    // A phone shows the thread without the channel's newest message.
+    admin.send(channel, "The gate code changed", None).await;
+    admin.send(channel, "At one", Some(root)).await;
+    member.page(&thread).await;
+    assert!(is_unread(&member, channel).await);
+    let mut live = member.live().await;
+    live.send(&json!({ "type": "read", "channel_id": channel, "thread_id": root }))
+        .await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(is_unread(&member, channel).await);
+
+    member.page(&format!("/c/{channel}")).await;
+    assert!(!is_unread(&member, channel).await);
 }

@@ -946,6 +946,9 @@ fn mark_opened(
             .filter(|root| root.channel_id == channel_id && root.parent_id.is_none())
             .ok_or(AppError::NotFound)?;
         store::mark_thread_read(conn, user_id, root_id)?;
+        // A phone shows the thread and not the channel. Where both fit,
+        // app.js reports the channel as read.
+        return store::mark_read_but_for_thread(conn, user_id, channel_id, root_id);
     }
     let past = query.before.is_some() || query.around.is_some();
     if past && history(conn, channel_id, query)?.newer {

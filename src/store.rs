@@ -1842,6 +1842,27 @@ pub fn mark_thread_read_in(
     Ok(())
 }
 
+/// Marks a channel read for someone who read the thread at `root_id` and
+/// nothing else, unless something outside the thread is still new to them.
+pub fn mark_read_but_for_thread(
+    conn: &Connection,
+    user_id: i64,
+    channel_id: i64,
+    root_id: i64,
+) -> AppResult<()> {
+    conn.execute(
+        "INSERT INTO reads (user_id, channel_id, last_read_id)
+         SELECT ?1, ?2, MAX(id) FROM messages WHERE channel_id = ?2
+         HAVING MAX(id) IS NOT NULL AND NOT EXISTS (
+             SELECT 1 FROM messages m WHERE m.channel_id = ?2 AND m.id != ?3
+                AND m.parent_id IS NOT ?3
+                AND m.id > COALESCE((SELECT last_read_id FROM reads WHERE user_id = ?1 AND channel_id = ?2), 0))
+         ON CONFLICT (user_id, channel_id) DO UPDATE SET last_read_id = MAX(last_read_id, excluded.last_read_id)",
+        params![user_id, channel_id, root_id],
+    )?;
+    Ok(())
+}
+
 /// Records a reply `user_id` just posted: they have read the thread up to
 /// it, and an explicit unfollow ends, because replying is a way back in.
 pub fn thread_replied(
