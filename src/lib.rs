@@ -15,6 +15,7 @@ mod bots;
 mod checkup;
 mod cloudflare;
 mod community;
+mod compress;
 mod data_dir;
 mod db;
 mod demo;

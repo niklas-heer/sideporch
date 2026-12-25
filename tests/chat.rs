@@ -715,3 +715,35 @@ async fn days_are_divided_in_the_viewers_time_zone() {
     let thread = between(&page, r#"aria-label="Thread""#, "</aside>");
     assert_eq!(outline(thread), "[Yesterday] m [Today] m m.");
 }
+
+#[tokio::test]
+async fn pages_and_scripts_are_compressed_for_browsers_that_ask() {
+    let server = start().await;
+    let ada = admin(&server).await;
+    let channel = home_channel(&ada).await;
+    for path in [
+        &format!("/c/{channel}"),
+        "/assets/app.js",
+        "/assets/app.css",
+    ] {
+        let plain = ada.get(path).await;
+        assert!(!plain.headers().contains_key("content-encoding"), "{path}");
+        assert_eq!(plain.headers()["vary"], "accept-encoding", "{path}");
+        let plain = plain.bytes().await.unwrap();
+        let packed = ada
+            .request(reqwest::Method::GET, path, &[("accept-encoding", "gzip")])
+            .await;
+        assert_eq!(packed.headers()["content-encoding"], "gzip", "{path}");
+        let packed = packed.bytes().await.unwrap();
+        assert!(packed.len() * 2 < plain.len(), "{path}");
+        let mut unpacked = Vec::new();
+        std::io::Read::read_to_end(
+            &mut flate2::read::GzDecoder::new(&packed[..]),
+            &mut unpacked,
+        )
+        .unwrap();
+        if path.starts_with("/assets") {
+            assert_eq!(unpacked, plain, "{path}");
+        }
+    }
+}

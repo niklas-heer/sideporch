@@ -151,6 +151,7 @@ pub fn router(state: AppState) -> Router {
             crate::access::refuse_banned,
         ))
         .layer(middleware::from_fn(security_headers))
+        .layer(middleware::from_fn(crate::compress::gzip))
         .layer(DefaultBodyLimit::max(256 * 1024))
         .with_state(state)
 }
