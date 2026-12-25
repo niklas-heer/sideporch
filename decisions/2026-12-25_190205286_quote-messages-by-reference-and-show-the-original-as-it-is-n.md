@@ -3,7 +3,7 @@ schema_version = 1
 id = "01MAQ99V76AK7024N2FHQ1WQSZ"
 title = "Quote messages by reference and show the original as it is now"
 date = "2026-12-25"
-status = "proposed"
+status = "accepted"
 tags = ["messages", "privacy", "federation"]
 +++
 ## Decision
