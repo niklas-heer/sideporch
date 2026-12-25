@@ -964,25 +964,10 @@ pub(super) async fn render_policy(
     ))
 }
 
-async fn policy_page(
-    user: CurrentUser,
-    State(state): State<AppState>,
-    headers: HeaderMap,
-) -> AppResult<Markup> {
+async fn policy_page(user: CurrentUser, State(state): State<AppState>) -> AppResult<Markup> {
     if !user.is_admin {
         return Err(AppError::Forbidden);
     }
-    // Email set up by an older version has no address for its links yet.
-    let (public_url, address) = (state.public_url.clone(), base_url(&state, &headers));
-    state
-        .db
-        .call(move |conn| {
-            if mail::link_base(conn, public_url.as_deref())?.is_none() {
-                mail::remember_address(conn, &address)?;
-            }
-            Ok(())
-        })
-        .await?;
     render_policy(&state, &user, None, None).await
 }
 

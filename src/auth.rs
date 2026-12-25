@@ -383,6 +383,11 @@ impl FromRequestParts<AppState> for CurrentUser {
             .map_err(AuthRejection::Error)?
             .ok_or(AuthRejection::Login(next))?;
         crate::access::seen(state, user.id, state.access.client_ip(parts));
+        if user.is_admin
+            && let Err(error) = crate::mail::learn_address(state, &parts.headers).await
+        {
+            tracing::warn!(?error, "could not keep this server's address");
+        }
         // Until they meet the sign-in policy, people only reach the pages
         // that let them.
         let path = parts.uri.path();

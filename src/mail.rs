@@ -1,6 +1,9 @@
 //! Email through an SMTP server the admin sets up: sign-in links, password
 //! resets and confirming addresses. Without it, Sideporch works as before.
 
+use std::sync::atomic::Ordering;
+
+use axum::http::HeaderMap;
 use lettre::{
     AsyncSmtpTransport, AsyncTransport as _, Message, Tokio1Executor,
     message::{Mailbox, header::ContentType},
@@ -9,9 +12,10 @@ use lettre::{
 use rusqlite::Connection;
 
 use crate::{
+    AppState,
     error::{AppError, AppResult},
     secrets::Vault,
-    store,
+    store, views,
 };
 
 /// How to reach the mail server.
@@ -139,6 +143,31 @@ pub fn link_base(conn: &Connection, public_url: Option<&str>) -> AppResult<Optio
 /// A browser sends an admin's session to no other address, so it's ours.
 pub fn remember_address(conn: &Connection, address: &str) -> AppResult<()> {
     store::set_setting(conn, ADDRESS, address)
+}
+
+/// Learns the address for links from a page an admin opens, until it knows
+/// one that other computers reach too. Servers that never had to say their
+/// address keep emailing links this way.
+pub async fn learn_address(state: &AppState, headers: &HeaderMap) -> AppResult<()> {
+    if state.public_url.is_some() || state.address_known.load(Ordering::Relaxed) {
+        return Ok(());
+    }
+    let address = crate::routes::base_url(state, headers);
+    let elsewhere = !views::only_here(&address);
+    let known = state.db.read(|conn| link_base(conn, None)).await?;
+    let done = known
+        .as_deref()
+        .is_some_and(|known| !views::only_here(known));
+    if !done && (elsewhere || known.is_none()) {
+        state
+            .db
+            .call(move |conn| remember_address(conn, &address))
+            .await?;
+    }
+    state
+        .address_known
+        .store(done || elsewhere, Ordering::Relaxed);
+    Ok(())
 }
 
 /// Whether links that sign someone in can be emailed.

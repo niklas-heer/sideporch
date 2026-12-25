@@ -2272,7 +2272,7 @@ pub fn people_page(
 }
 
 /// Whether an address only reaches the computer it is opened on.
-fn only_here(base_url: &str) -> bool {
+pub fn only_here(base_url: &str) -> bool {
     let Ok(uri) = base_url.parse::<axum::http::Uri>() else {
         return false;
     };

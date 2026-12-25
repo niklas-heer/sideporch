@@ -1158,6 +1158,48 @@ async fn emailed_links_never_follow_the_address_a_request_claims() {
     assert!(!mail.contains("evil.example"));
 }
 
+/// A server that emailed links before it kept an address for them learns
+/// one from any page an admin opens.
+#[tokio::test]
+async fn emailed_links_go_on_after_an_upgrade() {
+    let server = start().await;
+    let ada = admin(&server).await;
+    let _mails = with_email(&ada).await;
+    let conn = rusqlite::Connection::open(server.data_dir().join("sideporch.db")).unwrap();
+    let kept = || {
+        conn.query_row(
+            "SELECT value FROM settings WHERE key = 'mail.address'",
+            [],
+            |row| row.get::<_, String>(0),
+        )
+        .ok()
+    };
+    conn.execute("DELETE FROM settings WHERE key = 'mail.address'", [])
+        .unwrap();
+    let bea = invite(&server, &ada, "Bea", "bea").await;
+    conn.execute("DELETE FROM settings WHERE key = 'mail.address'", [])
+        .unwrap();
+    let from = async |browser: &Browser, host: &str| {
+        let request = browser.client.get(browser.url("/home"));
+        let request = request.header("cookie", &browser.cookie);
+        request
+            .header("x-forwarded-host", host)
+            .send()
+            .await
+            .unwrap();
+    };
+    from(&bea, "bea.example").await;
+    assert_eq!(kept(), None, "only an admin's address counts");
+    ada.page("/home").await;
+    assert_eq!(kept().as_deref(), Some(server.base.as_str()));
+    // One that others reach is better than one for this computer only, and
+    // then stays.
+    from(&ada, "chat.example").await;
+    assert_eq!(kept().as_deref(), Some("http://chat.example"));
+    from(&ada, "other.example").await;
+    assert_eq!(kept().as_deref(), Some("http://chat.example"));
+}
+
 /// Waits for the server to close `live`, and returns the code it gave.
 async fn closed_with(live: &mut common::Live) -> Option<u16> {
     live.closed(Duration::from_secs(5)).await

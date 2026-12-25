@@ -158,6 +158,9 @@ pub(crate) struct AppState {
     data_dir: PathBuf,
     automations: Automations,
     public_url: Option<String>,
+    /// Whether the address for links in emails is known, see
+    /// `mail::learn_address`.
+    address_known: Arc<std::sync::atomic::AtomicBool>,
     secure_cookies: bool,
     /// How the first account can be created, while none exists.
     setup: Arc<Mutex<Setup>>,
@@ -329,6 +332,14 @@ fn open_database(data_dir: &std::path::Path, path: &std::path::Path) -> Result<D
     Db::open(path)
 }
 
+/// What push services use to reach whoever runs the server.
+fn push_subject(public_url: Option<&str>) -> String {
+    public_url
+        .filter(|url| url.starts_with("https://"))
+        .unwrap_or("https://github.com/niklas-heer/sideporch")
+        .to_owned()
+}
+
 impl Sideporch {
     /// Opens (or creates) the instance in `config.data_dir`.
     ///
@@ -362,11 +373,7 @@ impl Sideporch {
             .public_url
             .map(|url| url.trim_end_matches('/').to_owned())
             .filter(|url| !url.is_empty());
-        // Push services use this to reach whoever runs the server.
-        let subject = public_url
-            .clone()
-            .filter(|url| url.starts_with("https://"))
-            .unwrap_or_else(|| "https://github.com/niklas-heer/sideporch".to_owned());
+        let subject = push_subject(public_url.as_deref());
         let allow_http = config.allow_insecure_push;
         let (users, push) = db
             .call(move |conn| {
@@ -410,6 +417,7 @@ impl Sideporch {
                 .as_deref()
                 .is_some_and(|url| url.starts_with("https://")),
             public_url,
+            address_known: Arc::default(),
             setup: Arc::new(Mutex::new(setup)),
             setup_file: setup_link_file(&config.data_dir),
             ceremonies: passkeys::Ceremonies::default(),
