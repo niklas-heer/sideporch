@@ -912,7 +912,7 @@ fn channel_messages(view: &ChannelView<'_>) -> Markup {
             }
             @if view.newer {
                 div class="flex justify-center pb-4" {
-                    a href={ "/c/" (channel.id) } class="btn-quiet text-sm" { "Jump to the newest messages" }
+                    a href={ "/c/" (channel.id) } data-newest class="btn-quiet text-sm" { "Jump to the newest messages" }
                 }
             }
         }

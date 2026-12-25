@@ -762,8 +762,9 @@
   }
 
   function handleEvent(event, socket) {
+    // This page fell behind and missed events.
     if (event.type === "resync") {
-      location.reload();
+      catchUp();
       return;
     }
     if (event.type === "typing") {
@@ -806,7 +807,7 @@
       const link = document.querySelector(`[data-channel-link="${event.channel_id}"]`);
       if (link && link.dataset.muted === undefined && event.author !== `u:${app?.dataset.me}`) {
         link.dataset.unread = "";
-        updateAppBadge();
+        showUnread();
       }
       return;
     }
@@ -827,10 +828,11 @@
       }
       updateReplyCount(event.parent_id, event.reply_count);
     }
-    if (document.visibilityState === "visible" && socket.readyState === WebSocket.OPEN) {
-      // A reply shown in the open thread counts as read in that thread too.
-      const thread = event.parent_id !== null && app.dataset.thread === String(event.parent_id) ? event.parent_id : undefined;
-      socket.send(JSON.stringify({ type: "read", channel_id: event.channel_id, message_id: event.id, thread_id: thread }));
+    if (document.visibilityState === "visible") {
+      if (socket.readyState === WebSocket.OPEN) sendRead(socket, event.id);
+    } else if (event.author !== `u:${app.dataset.me}`) {
+      missedHere = true;
+      showUnread();
     }
   }
 
@@ -988,28 +990,54 @@
   const newest = (root) => Math.max(0, ...[...root.children].map((item) => Number(item.dataset.messageId) || 0));
 
   // Reports what's on screen as read, with the open thread if there is one.
-  function sendRead(socket) {
+  // `heard` is a message that just arrived, perhaps in a thread that isn't
+  // open. A phone shows a thread without the channel, and a page of older
+  // messages lacks the new ones: neither reads the channel.
+  function sendRead(socket, heard = 0) {
     const channel = app?.dataset.channel;
     const list = document.getElementById("messages");
     if (!channel || !list) return;
     const threadList = app.dataset.thread ? document.getElementById("replies") : null;
-    // A reply can be the channel's newest message.
-    const last = Math.max(newest(list), threadList ? newest(threadList) : 0);
-    if (!last) return;
     const thread = threadList ? Number(app.dataset.thread) : undefined;
-    socket.send(JSON.stringify({ type: "read", channel_id: Number(channel), message_id: last, thread_id: thread }));
+    let last;
+    if (document.getElementById("scroller")?.offsetParent && !showsHistory()) {
+      // A reply can be the channel's newest message.
+      last = Math.max(heard, newest(list), threadList ? newest(threadList) : 0);
+    }
+    if (!last && !thread) return;
+    socket.send(JSON.stringify({ type: "read", channel_id: Number(channel), message_id: last || undefined, thread_id: thread }));
   }
+
+  // Messages someone was writing here stay on this device until they are
+  // sent, and go when they sign out.
+  function forgetDrafts() {
+    for (const key of Object.keys(localStorage)) {
+      if (key.startsWith("sideporch:draft:") || key.startsWith("sideporch:reply:")) localStorage.removeItem(key);
+    }
+  }
+  function signedOut() {
+    forgetDrafts();
+    location.reload();
+  }
+  document.addEventListener("submit", (event) => {
+    if (event.target.getAttribute("action") === "/logout") forgetDrafts();
+  });
 
   function connect() {
     const protocol = location.protocol === "https:" ? "wss:" : "ws:";
     const socket = new WebSocket(`${protocol}//${location.host}/ws`);
+    let opened = false;
     liveSocket = socket;
     const sendVisibility = () => {
       if (socket.readyState === WebSocket.OPEN) {
         const visible = document.visibilityState === "visible";
         socket.send(JSON.stringify({ type: "visibility", visible }));
         // Coming back to the tab reads what arrived while it was hidden.
-        if (visible) sendRead(socket);
+        if (visible) {
+          sendRead(socket);
+          missedHere = false;
+          showUnread();
+        }
       }
     };
     const sendFocus = () => {
@@ -1018,6 +1046,7 @@
       }
     };
     socket.addEventListener("open", () => {
+      opened = true;
       sendVisibility();
       sendFocus();
       // Only the channel on screen needs messages in full.
@@ -1044,8 +1073,15 @@
       window.removeEventListener("blur", sendFocus);
       // Signed out, here or elsewhere: this page may not stay on screen.
       if (event.code === 4401) {
-        location.reload();
+        signedOut();
         return;
+      }
+      // Signed out while disconnected: the server refuses the connection,
+      // and only answers a request with why.
+      if (!opened) {
+        fetch("/sidebar", { redirect: "manual", cache: "no-store" })
+          .then((response) => (response.type === "opaqueredirect" || response.status === 401) && signedOut())
+          .catch(() => {});
       }
       missedSince = true;
       showReconnecting(true);
@@ -1079,12 +1115,18 @@
   // After a dropped connection: fetches the messages a channel or open
   // thread gained, refreshes the ones on screen (edits, deletions, reactions,
   // reply counts), and patches the sidebar's unread marks. The page reloads
-  // only when it can't get everything, or isn't showing a channel.
+  // only when it can't get everything. Pages without messages may hold a
+  // form someone is filling in, so only their sidebar changes.
+  const REFRESH_AT_ONCE = 500;
   async function runCatchUp() {
     const channel = app?.dataset.channel;
     const list = document.getElementById("messages");
+    const freshSidebar = () =>
+      fetch(channel ? `/sidebar?channel=${channel}` : "/sidebar", { cache: "no-store" }).then((response) => (response.ok ? response.text() : null));
     if (!channel || !list) {
-      location.reload();
+      const html = await freshSidebar();
+      if (html) patchSidebar(html);
+      caughtUp();
       return;
     }
     const thread = app.dataset.thread;
@@ -1106,19 +1148,24 @@
       return fetch(`/c/${channel}/since?${query}`, { cache: "no-store" }).then(json);
     };
     const loaded = [...new Set([...list.children, ...(threadOpen ? threadList.children : [])].map((item) => Number(item.dataset.messageId)).filter(Boolean))];
-    const refresh = loaded.length
-      ? fetch(`/c/${channel}/messages/refresh`, {
+    const refresh = async () => {
+      const all = { messages: [], gone: [] };
+      for (let from = 0; from < loaded.length; from += REFRESH_AT_ONCE) {
+        const part = await fetch(`/c/${channel}/messages/refresh`, {
           method: "POST",
           headers: { "content-type": "application/json", "x-sideporch-fetch": "1" },
-          body: JSON.stringify({ ids: loaded }),
-        }).then(json)
-      : Promise.resolve({ messages: [], gone: [] });
-    const sidebar = fetch(`/sidebar?channel=${channel}`, { cache: "no-store" }).then((response) => (response.ok ? response.text() : null));
+          body: JSON.stringify({ ids: loaded.slice(from, from + REFRESH_AT_ONCE) }),
+        }).then(json);
+        all.messages.push(...part.messages);
+        all.gone.push(...part.gone);
+      }
+      return all;
+    };
     const [main, inThread, refreshed, sidebarHtml] = await Promise.all([
       showsHistory() ? { messages: [], complete: true } : since(newest(list), null),
       threadOpen ? since(newest(threadList), thread) : null,
-      refresh,
-      sidebar,
+      refresh(),
+      freshSidebar(),
     ]);
     // Too many to fetch in one go: the page reloads to show them all.
     if (!main.complete || (inThread && !inThread.complete)) {
@@ -1139,6 +1186,10 @@
     }
     for (const reply of replies.values()) reply.check();
     if (sidebarHtml) patchSidebar(sidebarHtml);
+    caughtUp();
+  }
+  function caughtUp() {
+    showUnread();
     liveAttempts = 0;
     if (liveSocket?.readyState === WebSocket.OPEN) {
       missedSince = false;
@@ -2467,11 +2518,16 @@
     });
   }
 
-  // The app icon shows how many conversations are unread, and opening one
-  // clears its notifications.
-  function updateAppBadge() {
+  // The tab's title and the app icon show how many conversations are
+  // unread, and opening one clears its notifications.
+  const pageTitle = document.title;
+  // Whether something arrived in the open conversation while hidden.
+  let missedHere = false;
+  function showUnread() {
+    if (!app) return;
+    const unread = document.querySelectorAll("nav a[data-channel-link][data-unread]").length + (missedHere ? 1 : 0);
+    document.title = unread > 0 ? `(${unread}) ${pageTitle}` : pageTitle;
     if (!("setAppBadge" in navigator)) return;
-    const unread = document.querySelectorAll("nav a[data-channel-link][data-unread]").length;
     (unread > 0 ? navigator.setAppBadge(unread) : navigator.clearAppBadge()).catch(() => {});
   }
   async function clearNotifications() {
@@ -2939,7 +2995,7 @@
   if (app?.dataset.sounds !== undefined) unlockSpeaker();
   setupPush().catch((error) => console.warn("sideporch: notifications unavailable", error));
   setupInstallHint();
-  updateAppBadge();
+  showUnread();
   clearNotifications().catch(() => {});
   document.addEventListener("visibilitychange", () => clearNotifications().catch(() => {}));
   if (gifPicker) {
