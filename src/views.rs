@@ -2234,6 +2234,13 @@ pub fn people_page(
             }
             @if shell.user.may(crate::community::Permission::InvitePeople) {
                 (section("Invite links", "Anyone with an active link can create an account. Links expire after 7 days.", &html! {
+                    @if only_here(base_url) {
+                        p class="mb-4 rounded-lg border border-line bg-screen px-3 py-2 text-sm dark:border-night-line dark:bg-night-2" {
+                            "These links start with " code { (base_url) } ", which only works on this computer. To invite others, open Sideporch at an address they can reach, or set "
+                            code { "--public-url" } ". "
+                            a href="https://sideporch.app/docs/get-started/run-on-a-server/" class="underline underline-offset-2" { "How to run it for others" }
+                        }
+                    }
                     @if !invites.is_empty() {
                         ul class="mb-5 space-y-4" {
                             @for invite in invites {
@@ -2264,6 +2271,20 @@ pub fn people_page(
     )
 }
 
+/// Whether an address only reaches the computer it is opened on.
+fn only_here(base_url: &str) -> bool {
+    let Ok(uri) = base_url.parse::<axum::http::Uri>() else {
+        return false;
+    };
+    let host = uri.host().unwrap_or_default();
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    host == "localhost"
+        || host.ends_with(".localhost")
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
+}
+
 fn timestamp_date(ms: i64) -> Markup {
     let when = jiff::Timestamp::from_millisecond(ms).unwrap_or_default();
     html! {
@@ -2273,6 +2294,25 @@ fn timestamp_date(ms: i64) -> Markup {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn addresses_that_only_work_on_this_computer() {
+        for here in [
+            "http://localhost:8080",
+            "http://porch.localhost",
+            "http://127.0.0.1:8080",
+            "http://[::1]:8080",
+        ] {
+            assert!(super::only_here(here), "{here}");
+        }
+        for there in [
+            "https://chat.example.com",
+            "http://192.168.1.20:8080",
+            "http://localhost.example.com",
+        ] {
+            assert!(!super::only_here(there), "{there}");
+        }
+    }
+
     use jiff::{civil::date, tz::TimeZone};
 
     use super::{Days, video_box};
