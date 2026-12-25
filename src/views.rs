@@ -946,7 +946,7 @@ fn thread_panel(
                     @if channel.kind != ChannelKind::Direct { "#" } (channel.name)
                 }
                 div class="ml-auto" {
-                    (thread_follow_button(channel.id, root.id, view.following, "btn-quiet text-sm"))
+                    (thread_follow_button(channel.id, root.id, view.following, "btn-quiet whitespace-nowrap text-sm"))
                 }
                 a href={ "/c/" (channel.id) } class="rounded-lg p-2 text-muted hover:bg-screen hover:text-ink dark:text-haint dark:hover:bg-night-2" aria-label="Close thread" {
                     (icon(icons::X, "h-5 w-5"))
