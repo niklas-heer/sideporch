@@ -343,7 +343,7 @@ fn timeout_controls(user: &User, standing: &Standing) -> Markup {
 fn admin_controls(user: &User, standing: &Standing) -> Markup {
     let base = format!("/people/{}", user.id);
     html! {
-        section class="mt-10 space-y-6 rounded-xl border border-line p-4 dark:border-night-line" {
+        section class="mt-10 space-y-6 card p-4" {
             h2 class="font-bold" { "Admin" }
             @if !user.is_admin {
                 form method="post" action={ (base) "/trust" } class="flex flex-wrap items-end gap-2" {
@@ -452,7 +452,7 @@ pub fn edit_page(shell: &Shell<'_>, edit: &Edit<'_>, error: Option<&str>, saved:
         &html! {
             (form_error(error))
             @if saved {
-                p role="status" class="mb-4 rounded-lg border border-line bg-haint-2 px-3 py-2 text-sm text-floor dark:border-night-line dark:bg-floor-2 dark:text-haint-2" {
+                p role="status" class="mb-4 rounded-lg bg-haint-2 px-3 py-2 text-sm text-floor dark:bg-floor-2 dark:text-haint-2" {
                     "Saved. " a href={ "/people/" (user.id) } class="underline" { "See your profile" }
                 }
             }

@@ -22,7 +22,7 @@ pub fn account_page(
         &html! {
             (form_error(error))
             @if saved {
-                p role="status" class="mb-4 rounded-lg border border-line bg-haint-2 px-3 py-2 text-sm text-floor dark:border-night-line dark:bg-floor-2 dark:text-haint-2" {
+                p role="status" class="mb-4 rounded-lg bg-haint-2 px-3 py-2 text-sm text-floor dark:bg-floor-2 dark:text-haint-2" {
                     "Password saved. Your other devices are signed out."
                 }
             }

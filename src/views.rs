@@ -145,7 +145,13 @@ fn document(title: &str, body_class: &str, choice: &Choice, content: &Markup) ->
                 meta charset="utf-8";
                 // Resizing for the on-screen keyboard keeps the composer visible.
                 meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content";
-                meta name="theme-color" content="#24403C";
+                @let (light, dark) = choice.floors();
+                @if let Some(floor) = light {
+                    meta name="theme-color" media=[dark.map(|_| "(prefers-color-scheme: light)")] content=(floor);
+                }
+                @if let Some(floor) = dark {
+                    meta name="theme-color" media=[light.map(|_| "(prefers-color-scheme: dark)")] content=(floor);
+                }
                 meta name="mobile-web-app-capable" content="yes";
                 meta name="apple-mobile-web-app-capable" content="yes";
                 meta name="apple-mobile-web-app-title" content="Sideporch";
@@ -183,7 +189,7 @@ pub fn auth_page(title: &str, content: &Markup) -> Markup {
     };
     document(
         title,
-        "bg-floor text-ink antialiased",
+        "dusk bg-floor text-ink antialiased",
         &Choice::default(),
         &page,
     )
@@ -932,14 +938,14 @@ fn thread_panel(
     let render = view.render;
     let root_day = view.days.of(root.created_at);
     html! {
-        aside aria-label="Thread" class="flex min-w-0 flex-1 flex-col border-line lg:border-l lg:w-96 lg:flex-none xl:w-[28rem] dark:border-night-line" {
+        aside aria-label="Thread" class="flex min-w-0 flex-1 flex-col lg:w-96 lg:flex-none xl:w-[28rem]" {
             header class="flex h-14 shrink-0 items-center gap-2 border-b border-line px-5 dark:border-night-line" {
                 h2 class="text-lg font-bold" { "Thread" }
                 span class="truncate text-sm text-muted dark:text-haint" {
                     @if channel.kind != ChannelKind::Direct { "#" } (channel.name)
                 }
                 div class="ml-auto" {
-                    (thread_follow_button(channel.id, root.id, view.following, "btn-quiet"))
+                    (thread_follow_button(channel.id, root.id, view.following, "btn-quiet text-sm"))
                 }
                 a href={ "/c/" (channel.id) } class="rounded-lg p-2 text-muted hover:bg-screen hover:text-ink dark:text-haint dark:hover:bg-night-2" aria-label="Close thread" {
                     (icon(icons::X, "h-5 w-5"))
@@ -1012,7 +1018,7 @@ fn composer(
                 input type="hidden" name="parent_id" value=(parent);
             }
             ul data-file-list class="mb-1.5 hidden flex-wrap gap-1.5 px-1 text-sm" {}
-            div class="flex items-end gap-1 rounded-xl border border-line bg-white py-1.5 pl-1.5 pr-1.5 focus-within:border-floor-3 dark:border-night-line dark:bg-night-2" {
+            div class="composer-box flex items-end gap-1 rounded-2xl border border-line bg-white p-1.5 focus-within:border-accent dark:border-night-line dark:bg-night-2 dark:focus-within:border-accent" {
                 @if may_upload {
                     label class="cursor-pointer rounded-lg p-2 text-muted hover:bg-screen hover:text-ink focus-within:bg-screen dark:text-haint dark:hover:bg-night" title="Attach files or images (you can also paste or drop them)" {
                         input type="file" name="files" multiple class="sr-only" aria-label="Attach files";
@@ -1085,7 +1091,7 @@ fn poll_form(id: &str, channel_path: &str, parent: Option<i64>) -> Markup {
                 fieldset class="space-y-1.5" {
                     legend class="mb-1 text-sm font-semibold" { "How people vote" }
                     @for (index, (value, name, hint)) in kinds.iter().enumerate() {
-                        label class="flex cursor-pointer items-start gap-2 rounded-lg border border-line p-2 has-[:checked]:border-floor-3 dark:border-night-line" {
+                        label class="flex cursor-pointer items-start gap-2 rounded-lg border border-line p-2 has-[:checked]:border-accent dark:border-night-line" {
                             input type="radio" name="kind" value=(value) checked[index == 0] class="mt-1";
                             span {
                                 span class="block text-sm font-semibold" { (name) }
@@ -1203,7 +1209,7 @@ pub fn message_item(
             data-channel-id=(message.channel_id) data-user=[user_id] data-pinned[message.pinned_by.is_some()]
             data-saved[render.is_saved(message.id)] data-deleted[message.deleted]
             data-created=(message.created_at) data-compact[compact]
-            class="group relative flex gap-3 px-5 py-1 hover:bg-screen data-[compact]:py-0.5 data-[pinned]:bg-amber-50 dark:hover:bg-night-2 dark:data-[pinned]:bg-floor/40" {
+            class="group relative mx-2 flex gap-3 rounded-lg px-3 pb-1 pt-2 hover:bg-screen/70 data-[compact]:py-0.5 data-[pinned]:bg-lamp/10 dark:hover:bg-night-2/60 dark:data-[pinned]:bg-lamp/10" {
             (message_avatar(message, user_id, render))
             div class="min-w-0 flex-1" {
                 @if let Some(pinner) = &message.pinned_by {
@@ -1259,7 +1265,7 @@ pub fn message_item(
                 (reactions_bar(message, render))
                 @if thread_link {
                     a href=(thread_href) data-reply-count=(message.id)
-                        class={ "mt-1 items-center gap-1.5 text-sm font-semibold text-floor-3 hover:underline dark:text-haint "
+                        class={ "mt-1 items-center gap-1.5 text-sm font-semibold text-accent hover:underline "
                             (if message.reply_count > 0 { "inline-flex" } else { "hidden" }) } {
                         (icon(icons::ARROW_BEND_UP_LEFT, "h-4 w-4"))
                         span { (reply_label(message.reply_count)) }
@@ -1267,7 +1273,7 @@ pub fn message_item(
                 }
             }
             // Shown by base.css on hover and for keyboard focus in the message.
-            div class="message-tools absolute -top-3 right-5 overflow-hidden rounded-lg border border-line bg-white text-muted shadow-sm dark:border-night-line dark:bg-night-2 dark:text-haint" {
+            div class="message-tools absolute -top-3 right-3 overflow-hidden rounded-lg border border-line bg-white text-muted shadow-md dark:border-night-line dark:bg-night-2 dark:text-haint" {
                 a href={ "/c/" (message.channel_id) "/m/" (message.id) "/react" } data-react=(message.id)
                     aria-label="Add reaction" title="Add reaction" class="p-1.5 hover:bg-screen hover:text-ink dark:hover:bg-night" {
                     (icon(icons::SMILEY, "h-4 w-4"))
@@ -1316,7 +1322,7 @@ fn poll_card(message: &Message, poll: &crate::store::Poll, render: &Render<'_>) 
     };
     let can_close = !poll.closed && render.viewer.is_some_and(|viewer| Some(viewer) == author);
     html! {
-        div data-poll=(poll.kind.key()) class="mt-1 max-w-md rounded-xl border border-line p-3 dark:border-night-line" {
+        div data-poll=(poll.kind.key()) class="mt-1.5 max-w-md rounded-xl bg-screen p-4 dark:bg-night-2" {
             div class="rich mb-2 font-bold" data-body { (render.body(message)) }
             @match poll.kind {
                 crate::polls::Kind::Ranked => (ranked_poll(message, poll, render)),
@@ -1348,7 +1354,7 @@ fn choice_poll(message: &Message, poll: &crate::store::Poll, render: &Render<'_>
             @let share = option.voters.len().saturating_mul(100).checked_div(if several { people } else { total }).unwrap_or(0);
             @let mine = render.viewer.is_some_and(|viewer| option.voters.contains(&viewer));
             @let bar = html! {
-                span class="absolute inset-y-0 left-0 bg-haint-2 dark:bg-floor-2" style={ "width: " (share) "%" } {}
+                span class="absolute inset-y-0 left-0 bg-haint-2 dark:bg-floor-3/60" style={ "width: " (share) "%" } {}
                 span class="relative flex items-center justify-between gap-2 px-3 py-1.5" {
                     span class="flex items-center gap-2" {
                         @if several {
@@ -1361,13 +1367,13 @@ fn choice_poll(message: &Message, poll: &crate::store::Poll, render: &Render<'_>
             };
             @if poll.closed {
                 div data-users=(joined(&option.voters)) title=(option.names.join(", "))
-                    class="relative mb-1.5 block w-full overflow-hidden rounded-lg border border-line text-left aria-pressed:border-floor-3 dark:border-night-line" { (bar) }
+                    class="relative mb-1.5 block w-full overflow-hidden rounded-lg border border-transparent bg-white text-left aria-pressed:border-accent dark:bg-night" { (bar) }
             } @else {
                 form method="post" action=(action) data-background class="mb-1.5" {
                     input type="hidden" name="option" value=(index);
                     button type="submit" data-users=(joined(&option.voters))
                         aria-pressed=(if mine { "true" } else { "false" }) title=(option.names.join(", "))
-                        class="relative block w-full overflow-hidden rounded-lg border border-line text-left hover:border-floor-3 aria-pressed:border-floor-3 dark:border-night-line" { (bar) }
+                        class="relative block w-full overflow-hidden rounded-lg border border-transparent bg-white text-left hover:border-accent aria-pressed:border-accent dark:bg-night" { (bar) }
                 }
             }
         }
@@ -1436,8 +1442,8 @@ fn ranked_poll(message: &Message, poll: &crate::store::Poll, render: &Render<'_>
                 @let share = votes.unwrap_or(0).saturating_mul(100).checked_div(valid).unwrap_or(0);
                 @let winner = outcome.winners.contains(&index);
                 @let rank = mine.and_then(|ballot| ballot.ranking.iter().position(|&choice| choice == index)).map(|position| position.saturating_add(1));
-                div class="relative mb-1.5 flex items-center gap-2 overflow-hidden rounded-lg border border-line py-1 pl-1 pr-3 dark:border-night-line" {
-                    span class="absolute inset-y-0 left-0 bg-haint-2 dark:bg-floor-2" style={ "width: " (share) "%" } {}
+                div class="relative mb-1.5 flex items-center gap-2 overflow-hidden rounded-lg bg-white py-1 pl-1 pr-3 dark:bg-night" {
+                    span class="absolute inset-y-0 left-0 bg-haint-2 dark:bg-floor-3/60" style={ "width: " (share) "%" } {}
                     select name={ "r" (index) } aria-label={ "Your rank for " (option.label) } disabled[poll.closed]
                         class="relative rounded-md border border-line bg-white py-0.5 pl-1.5 pr-6 text-sm dark:border-night-line dark:bg-night-2" {
                         option value="" { "–" }
@@ -1545,12 +1551,12 @@ fn button_row(message: &Message) -> Markup {
 /// site, without a referrer.
 fn preview_card(preview: &crate::store::LinkPreview) -> Markup {
     html! {
-        div data-preview class="mt-1.5 flex max-w-xl gap-3 rounded-r-lg border-l-4 border-haint bg-screen px-4 py-2.5 dark:border-floor-3 dark:bg-night-2" {
+        div data-preview class="mt-1.5 flex max-w-xl gap-3 rounded-r-lg border-l-4 border-accent/50 bg-screen px-4 py-2.5 dark:bg-night-2" {
             div class="min-w-0 flex-1" {
                 @if let Some(site) = &preview.site {
                     p class="text-xs font-semibold text-muted dark:text-haint" { (site) }
                 }
-                a href=(preview.url) target="_blank" rel="noopener noreferrer nofollow" class="font-bold text-floor-3 hover:underline dark:text-haint-2" {
+                a href=(preview.url) target="_blank" rel="noopener noreferrer nofollow" class="font-bold text-accent hover:underline" {
                     (preview.title)
                 }
                 @if let Some(description) = &preview.description {
@@ -1697,7 +1703,7 @@ fn file_card(file: &FileRef) -> Markup {
         } @else {
             a href=(href) download=(file.name)
                 class="flex max-w-xs items-center gap-3 rounded-lg border border-line px-3 py-2 hover:bg-screen dark:border-night-line dark:hover:bg-night-2" {
-                (icon(icons::FILE, "h-6 w-6 shrink-0 text-floor-3 dark:text-haint"))
+                (icon(icons::FILE, "h-6 w-6 shrink-0 text-accent"))
                 span class="min-w-0" {
                     span class="block truncate font-semibold" { (file.name) }
                     span class="block text-xs text-muted dark:text-haint" { (human_size(file.size)) }
@@ -1734,7 +1740,7 @@ pub fn reactions_bar(message: &Message, render: &Render<'_>) -> Markup {
                     button type="submit" name="emoji" value=(reaction.emoji) data-users=(users)
                         aria-pressed=(if mine { "true" } else { "false" })
                         title={ (reaction.names.iter().chain(&reaction.bots).cloned().collect::<Vec<_>>().join(", ")) " reacted with :" (reaction.emoji) ":" }
-                        class="flex items-center gap-1 rounded-full border border-line bg-white px-2 py-0.5 text-sm hover:border-floor-3 aria-pressed:border-floor-3 aria-pressed:bg-haint-2 dark:border-night-line dark:bg-night-2 dark:aria-pressed:bg-floor-2" {
+                        class="flex items-center gap-1 rounded-full border border-transparent bg-ink/5 px-2 py-0.5 text-sm hover:border-accent aria-pressed:border-accent aria-pressed:bg-haint-2 dark:bg-haint-2/10 dark:aria-pressed:bg-floor-3/60" {
                         (PreEscaped(render.ctx.emoji_html(&reaction.emoji).unwrap_or_default()))
                         span class="font-semibold" { (reaction.count()) }
                     }
@@ -1941,7 +1947,7 @@ pub fn new_channel_page(
 pub fn copy_row(value: &str) -> Markup {
     html! {
         div class="flex items-center gap-2" {
-            code class="min-w-0 flex-1 truncate rounded-lg bg-screen px-3 py-2 text-sm dark:bg-night-2" { (value) }
+            code class="min-w-0 flex-1 truncate rounded-lg bg-ink/5 px-3 py-2 text-sm dark:bg-night" { (value) }
             button type="button" data-copy=(value) class="btn-quiet shrink-0 text-sm" {
                 (icon(icons::COPY, "h-4 w-4")) span data-copy-label { "Copy" }
             }
@@ -2022,7 +2028,7 @@ pub fn people_page(
             @if !servers.is_empty() {
                 (section("On other servers", "This server is connected with other Sideporch servers. You can write to people there too.", &html! {
                     div class="flex flex-wrap items-center gap-3" {
-                        (icon(icons::GLOBE, "h-5 w-5 text-floor-3 dark:text-haint"))
+                        (icon(icons::GLOBE, "h-5 w-5 text-accent"))
                         span class="min-w-0 flex-1" { (servers.join(", ")) }
                         a href="/people/elsewhere" class="btn-quiet text-sm" { (icon(icons::MAGNIFYING_GLASS, "h-4 w-4")) "Find someone" }
                     }
@@ -2049,7 +2055,7 @@ pub fn people_page(
                     @if !invites.is_empty() {
                         ul class="mb-5 space-y-4" {
                             @for invite in invites {
-                                li class="rounded-xl border border-line p-4 dark:border-night-line" {
+                                li class="card p-4" {
                                     div class="mb-2 flex items-center gap-2 text-sm text-muted dark:text-haint" {
                                         (icon(icons::LINK_SIMPLE, "h-4 w-4"))
                                         span {

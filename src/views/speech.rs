@@ -16,7 +16,7 @@ fn model_card(speech: &Speech, model: &'static models::Model, chosen: bool) -> M
     let installed = speech.installed(model);
     let progress = speech.progress(model).unwrap_or_default();
     html! {
-        li class="rounded-xl border border-line p-4 dark:border-night-line" data-model=(model.key) {
+        li class="card p-4" data-model=(model.key) {
             div class="flex flex-wrap items-baseline justify-between gap-2" {
                 p class="font-bold" {
                     (model.name)
@@ -32,7 +32,7 @@ fn model_card(speech: &Speech, model: &'static models::Model, chosen: bool) -> M
             }
             div class="mt-3 flex flex-wrap items-center gap-2" {
                 @if installed {
-                    span class="flex items-center gap-1.5 text-sm font-semibold" { (icon(icons::SHIELD_CHECK, "h-4 w-4 text-floor-3 dark:text-haint")) "Installed" }
+                    span class="flex items-center gap-1.5 text-sm font-semibold" { (icon(icons::SHIELD_CHECK, "h-4 w-4 text-accent")) "Installed" }
                     form method="post" action={ "/admin/speech/models/" (model.key) "/remove" } {
                         button type="submit" class="btn-quiet px-3 py-1 text-sm" { "Remove" }
                     }

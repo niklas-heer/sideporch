@@ -55,7 +55,7 @@ fn sparkline(values: &[f64], max: f64, label: &str) -> Markup {
     }
     html! {
         svg viewBox="0 0 240 48" preserveAspectRatio="none" role="img" aria-label=(label)
-            class="h-12 w-full text-floor-3 dark:text-haint" {
+            class="h-12 w-full text-accent" {
             // Closed explicitly: inside SVG, a `<line>` left open would
             // swallow the polyline after it.
             line x1="0" y1="47" x2="240" y2="47" stroke="currentColor" stroke-opacity="0.2" {}
@@ -69,7 +69,7 @@ fn sparkline(values: &[f64], max: f64, label: &str) -> Markup {
 
 fn card(title: &str, value: &str, detail: &str, chart: Option<Markup>) -> Markup {
     html! {
-        div class="rounded-xl border border-line p-4 dark:border-night-line" {
+        div class="card p-4" {
             p class="text-sm font-semibold text-muted dark:text-haint" { (title) }
             p class="mt-1 text-2xl font-bold" { (value) }
             @if !detail.is_empty() { p class="text-sm text-muted dark:text-haint" { (detail) } }
@@ -223,7 +223,7 @@ pub fn gifs_page(
             }
             (form_error(error))
             @if saved {
-                p role="status" class="mb-4 rounded-lg border border-line bg-haint-2 px-3 py-2 text-sm text-floor dark:border-night-line dark:bg-floor-2 dark:text-haint-2" {
+                p role="status" class="mb-4 rounded-lg bg-haint-2 px-3 py-2 text-sm text-floor dark:bg-floor-2 dark:text-haint-2" {
                     "Saved."
                 }
             }
@@ -231,7 +231,7 @@ pub fn gifs_page(
                 fieldset class="space-y-2" {
                     legend class="field-label" { "GIFs come from" }
                     @for (provider, label, help) in choices {
-                        label class="flex gap-3 rounded-lg border border-line p-3 dark:border-night-line" {
+                        label class="flex gap-3 card p-3" {
                             input type="radio" name="provider" value=(provider.key()) checked[settings.provider == provider] class="mt-1";
                             span {
                                 span class="block font-semibold" { (label) }
@@ -279,7 +279,7 @@ pub fn messages_page(shell: &Shell<'_>, previews: bool, edit_minutes: i64, saved
         &html! {
             (tabs("/admin/messages"))
             @if saved {
-                p role="status" class="mb-4 rounded-lg border border-line bg-haint-2 px-3 py-2 text-sm text-floor dark:border-night-line dark:bg-floor-2 dark:text-haint-2" {
+                p role="status" class="mb-4 rounded-lg bg-haint-2 px-3 py-2 text-sm text-floor dark:bg-floor-2 dark:text-haint-2" {
                     "Saved."
                 }
             }
@@ -422,7 +422,7 @@ fn count(number: usize, noun: &str) -> String {
 
 fn import_report(report: &crate::import::Report) -> Markup {
     html! {
-        div role="status" class="mb-6 rounded-xl border border-line bg-haint-2 p-4 text-floor dark:border-night-line dark:bg-floor-2 dark:text-haint-2" {
+        div role="status" class="mb-6 rounded-xl bg-haint-2 p-4 text-floor dark:bg-floor-2 dark:text-haint-2" {
             p class="font-semibold" { "Imported." }
             ul class="mt-2 list-disc pl-5 text-sm" {
                 li { (count(report.messages, "message")) ", " (count(report.reactions, "reaction")) }
@@ -496,7 +496,7 @@ pub fn demo_page(
         &html! {
             (tabs("/admin/demo"))
             @if let Some(notice) = notice {
-                p role="status" class="mb-4 rounded-lg border border-line bg-haint-2 px-3 py-2 text-sm text-floor dark:border-night-line dark:bg-floor-2 dark:text-haint-2" { (notice) }
+                p role="status" class="mb-4 rounded-lg bg-haint-2 px-3 py-2 text-sm text-floor dark:bg-floor-2 dark:text-haint-2" { (notice) }
             }
             p class="mb-5 text-muted dark:text-haint" {
                 "For a server anyone may try. Every day it forgets everyone and everything except what you keep: "

@@ -116,7 +116,7 @@ pub fn page(shell: &Shell<'_>, query: &str, results: &Results) -> Markup {
                 @for (filter, label) in SHORTCUTS {
                     @let (next, on) = toggled(query, filter);
                     a href=(href(&next, None, 0)) aria-pressed=(if on { "true" } else { "false" })
-                        class="rounded-full border border-line px-3 py-0.5 text-sm hover:border-floor-3 aria-pressed:border-floor-3 aria-pressed:bg-haint-2 dark:border-night-line dark:aria-pressed:bg-floor-2" {
+                        class="rounded-full border border-transparent bg-ink/5 px-3 py-0.5 text-sm hover:border-accent aria-pressed:border-accent aria-pressed:bg-haint-2 dark:bg-haint-2/10 dark:aria-pressed:bg-floor-3/60" {
                         (label)
                     }
                 }
@@ -174,7 +174,7 @@ pub fn page(shell: &Shell<'_>, query: &str, results: &Results) -> Markup {
 
 fn tips(open: bool) -> Markup {
     html! {
-        details open[open] class="rounded-xl border border-line p-4 text-sm dark:border-night-line" {
+        details open[open] class="card p-4 text-sm" {
             summary class="cursor-pointer font-semibold" { "Search tips" }
             p class="mb-2 mt-2 text-muted dark:text-haint" { "Search every channel and conversation you're part of. Combine any of these:" }
             dl class="grid gap-x-4 gap-y-1.5 sm:grid-cols-[auto_1fr]" {
@@ -190,7 +190,7 @@ fn tips(open: bool) -> Markup {
 fn named_card(named: &Named) -> Markup {
     html! {
         li {
-            a href=(named.href) class="flex items-center gap-3 rounded-xl border border-line px-4 py-2.5 hover:border-floor-3 dark:border-night-line" {
+            a href=(named.href) class="flex items-center gap-3 card border border-transparent px-4 py-2.5 hover:border-accent" {
                 (icon(if named.person { icons::USER_CIRCLE } else { icons::HASH }, "h-5 w-5 shrink-0 text-muted dark:text-haint"))
                 span class="min-w-0" {
                     span class="block truncate font-semibold" { (named.label) }
@@ -213,9 +213,9 @@ fn result(hit: &Hit) -> Markup {
     };
     html! {
         li {
-            a href=(href) class="block rounded-xl border border-line px-4 py-3 hover:border-floor-3 dark:border-night-line" {
+            a href=(href) class="block card border border-transparent px-4 py-3 hover:border-accent" {
                 div class="mb-1 flex items-baseline gap-2 text-sm" {
-                    span class="font-semibold text-floor-3 dark:text-haint" {
+                    span class="font-semibold text-accent" {
                         @if hit.is_direct { "Conversation with " (hit.channel) } @else { "#" (hit.channel) }
                     }
                     span class="font-bold" { (author) }
@@ -253,7 +253,7 @@ fn highlighted(snippet: &str) -> Markup {
         (first)
         @for part in parts {
             @let (marked, rest) = part.split_once('\u{2}').unwrap_or((part, ""));
-            mark class="rounded bg-lamp px-0.5 text-ink" { (marked) }
+            mark class="rounded bg-lamp/45 dark:bg-lamp/30 px-0.5 text-inherit" { (marked) }
             (rest)
         }
     }

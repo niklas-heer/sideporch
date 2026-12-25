@@ -186,7 +186,7 @@ fn connected_servers(view: &ConnectionsView<'_>) -> Markup {
             ul {
                 @for instance in connected {
                     li class="border-b border-line py-3 last:border-b-0 dark:border-night-line" data-status=(instance.status.key()) {
-                        p { (server_name(instance)) " · " span class="text-sm font-semibold text-floor-3 dark:text-haint" { "Connected" } }
+                        p { (server_name(instance)) " · " span class="text-sm font-semibold text-accent" { "Connected" } }
                         (key_of(instance))
                         @if let Some((_, waiting, error)) = view.backlogs.iter().find(|(id, _, _)| *id == instance.id) {
                             p class="mt-1 text-sm text-red-700 dark:text-red-300" data-backlog=(waiting) {

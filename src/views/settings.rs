@@ -46,7 +46,7 @@ pub fn ai_page(
             }
             (form_error(error))
             @if saved {
-                p role="status" class="mb-4 rounded-lg border border-line bg-haint-2 px-3 py-2 text-sm text-floor dark:border-night-line dark:bg-floor-2 dark:text-haint-2" {
+                p role="status" class="mb-4 rounded-lg bg-haint-2 px-3 py-2 text-sm text-floor dark:bg-floor-2 dark:text-haint-2" {
                     "Saved. Open an automation and choose Ask AI to try it."
                 }
             }
@@ -118,7 +118,7 @@ pub fn secrets_page(
             }
             (form_error(error))
             @if let Some(name) = saved {
-                p role="status" class="mb-4 rounded-lg border border-line bg-haint-2 px-3 py-2 text-sm text-floor dark:border-night-line dark:bg-floor-2 dark:text-haint-2" {
+                p role="status" class="mb-4 rounded-lg bg-haint-2 px-3 py-2 text-sm text-floor dark:bg-floor-2 dark:text-haint-2" {
                     "Saved " code { (name) } ". Automations were restarted to use it."
                 }
             }
@@ -140,8 +140,8 @@ pub fn secrets_page(
             } @else {
                 ul class="max-w-2xl space-y-2" {
                     @for (secret, users) in secrets {
-                        li class="flex items-center gap-3 rounded-lg border border-line px-3 py-2 dark:border-night-line" {
-                            (icon(icons::KEY, "h-5 w-5 shrink-0 text-floor-3 dark:text-haint"))
+                        li class="flex items-center gap-3 card px-3 py-2" {
+                            (icon(icons::KEY, "h-5 w-5 shrink-0 text-accent"))
                             span class="min-w-0 flex-1" {
                                 span class="block truncate font-mono font-semibold" { (secret.name) }
                                 span class="block text-xs text-muted dark:text-haint" {
@@ -179,7 +179,7 @@ pub fn automation_settings_page(
             (tabs("/settings/automations"))
             (form_error(error))
             @if saved {
-                p role="status" class="mb-4 rounded-lg border border-line bg-haint-2 px-3 py-2 text-sm text-floor dark:border-night-line dark:bg-floor-2 dark:text-haint-2" {
+                p role="status" class="mb-4 rounded-lg bg-haint-2 px-3 py-2 text-sm text-floor dark:bg-floor-2 dark:text-haint-2" {
                     "Saved. Automations were restarted with the new settings."
                 }
             }
@@ -236,7 +236,7 @@ pub fn mcp_page(
                 "New automations they write start switched off, and every change lands in the automation's history."
             }
             @if let Some(token) = new_token {
-                div role="status" class="mb-6 rounded-xl border border-floor-3 p-4" {
+                div role="status" class="mb-6 rounded-xl border border-accent p-4" {
                     p class="mb-2 font-semibold" { "Your new token. Copy it now; Sideporch only shows it once." }
                     (copy_row(token))
                 }
@@ -263,8 +263,8 @@ pub fn mcp_page(
                 } @else {
                     ul class="space-y-2" {
                         @for token in tokens {
-                            li class="flex items-center gap-3 rounded-lg border border-line px-3 py-2 dark:border-night-line" {
-                                (icon(icons::KEY, "h-5 w-5 shrink-0 text-floor-3 dark:text-haint"))
+                            li class="flex items-center gap-3 card px-3 py-2" {
+                                (icon(icons::KEY, "h-5 w-5 shrink-0 text-accent"))
                                 span class="min-w-0 flex-1" {
                                     span class="block truncate font-semibold" { (token.name) }
                                     span class="block text-xs text-muted dark:text-haint" {
@@ -309,7 +309,7 @@ pub fn bots_page(
                 "Private channels and direct messages stay out of reach, even when a token lists them. Revoking a bot or a token takes effect on its next request."
             }
             @if let Some(issued) = issued {
-                div role="status" class="mb-6 rounded-xl border border-floor-3 p-4" {
+                div role="status" class="mb-6 rounded-xl border border-accent p-4" {
                     p class="mb-2 font-semibold" { "Token for " (issued.bot) ". Copy it now; Sideporch only shows it once." }
                     (copy_row(&issued.token))
                 }
@@ -356,9 +356,9 @@ pub fn bots_page(
 /// One bot: its header, its tokens, and a form for a new token.
 fn bot_card(bot: &BotRow, channels: &[(i64, String, String)]) -> Markup {
     html! {
-        li class="rounded-xl border border-line p-4 dark:border-night-line" {
+        li class="card p-4" {
             div class="flex items-center gap-3" {
-                (icon(icons::ROBOT, "h-5 w-5 shrink-0 text-floor-3 dark:text-haint"))
+                (icon(icons::ROBOT, "h-5 w-5 shrink-0 text-accent"))
                 span class="min-w-0 flex-1" {
                     span class="block truncate font-semibold" {
                         (bot.display_name) " "

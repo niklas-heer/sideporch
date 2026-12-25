@@ -36,7 +36,7 @@ pub fn page(
                 }
                 ul class="space-y-3" {
                     @for (message, channel) in scheduled {
-                        li class="rounded-xl border border-line p-4 dark:border-night-line" {
+                        li class="card p-4" {
                             p class="mb-1 flex flex-wrap items-center gap-2 text-sm text-muted dark:text-haint" {
                                 (icon(icons::CLOCK, "h-4 w-4")) (when(message.send_at, zone)) " to "
                                 a href={ "/c/" (channel.id) } class="underline" {
@@ -63,7 +63,7 @@ pub fn page(
                 }
                 ul class="space-y-3" {
                     @for reminder in reminders {
-                        li class="flex items-start gap-3 rounded-xl border border-line p-4 dark:border-night-line" {
+                        li class="flex items-start gap-3 card p-4" {
                             (icon(icons::ALARM, "mt-0.5 h-5 w-5 shrink-0 text-muted dark:text-haint"))
                             div class="min-w-0 flex-1" {
                                 p class="text-sm text-muted dark:text-haint" { (when(reminder.remind_at, zone)) }

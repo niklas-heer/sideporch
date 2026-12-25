@@ -61,7 +61,7 @@ async fn search_finds_messages_people_may_read() {
 
     let for_cat = cat.page("/search?q=tomato").await;
     assert!(
-        for_cat.contains("<mark class=\"rounded bg-lamp px-0.5 text-ink\">tomato</mark> stakes")
+        for_cat.contains("<mark class=\"rounded bg-lamp/45 dark:bg-lamp/30 px-0.5 text-inherit\">tomato</mark> stakes")
     );
     assert!(!for_cat.contains("soup"), "direct messages stay private");
 

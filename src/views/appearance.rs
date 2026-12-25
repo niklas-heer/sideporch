@@ -13,16 +13,16 @@ fn preview(palette: &Palette, dark: bool) -> Markup {
         (palette.white, palette.ink, palette.line)
     };
     html! {
-        span class="flex h-14 flex-1 overflow-hidden rounded-md border" style={ "border-color:" (soft) } aria-hidden="true" {
-            span class="flex w-1/3 flex-col gap-1 p-1.5" style={ "background:" (palette.floor) } {
+        span class="flex h-14 flex-1 overflow-hidden rounded-lg" style={ "background:" (palette.floor) } aria-hidden="true" {
+            span class="flex w-1/3 flex-col gap-1 p-1.5" {
                 span class="h-1.5 w-3/4 rounded-full" style={ "background:" (palette.haint_2) } {}
                 span class="h-1.5 w-full rounded-full" style={ "background:" (palette.floor_3) } {}
                 span class="h-1.5 w-2/3 rounded-full" style={ "background:" (palette.haint) } {}
             }
-            span class="relative flex flex-1 flex-col gap-1 p-1.5" style={ "background:" (background) } {
+            span class="relative my-1 mr-1 flex flex-1 flex-col gap-1 rounded p-1.5" style={ "background:" (background) } {
                 span class="h-1.5 w-2/3 rounded-full" style={ "background:" (text) } {}
                 span class="h-1.5 w-full rounded-full" style={ "background:" (soft) } {}
-                span class="h-1.5 w-1/2 rounded-full" style={ "background:" (soft) } {}
+                span class="mt-auto h-2 w-1/3 rounded-full" style={ "background:" (palette.accent) } {}
                 span class="absolute right-1.5 top-1.5 h-2 w-2 rounded-full" style={ "background:" (palette.lamp) } {}
             }
         }
@@ -122,7 +122,7 @@ pub fn appearance_page(
         &html! {
             (form_error(error))
             @if saved {
-                p role="status" class="mb-4 rounded-lg border border-line bg-haint-2 px-3 py-2 text-sm text-floor dark:border-night-line dark:bg-floor-2 dark:text-haint-2" {
+                p role="status" class="mb-4 rounded-lg bg-haint-2 px-3 py-2 text-sm text-floor dark:bg-floor-2 dark:text-haint-2" {
                     "Saved."
                 }
             }
@@ -149,7 +149,7 @@ pub fn default_page(
         &html! {
             (tabs)
             @if saved {
-                p role="status" class="mb-4 rounded-lg border border-line bg-haint-2 px-3 py-2 text-sm text-floor dark:border-night-line dark:bg-floor-2 dark:text-haint-2" {
+                p role="status" class="mb-4 rounded-lg bg-haint-2 px-3 py-2 text-sm text-floor dark:bg-floor-2 dark:text-haint-2" {
                     "Saved."
                 }
             }

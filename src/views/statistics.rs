@@ -64,7 +64,7 @@ fn chart(summary: &Summary) -> Markup {
         figure {
             svg viewBox={ "0 0 " (width) " 100" } preserveAspectRatio="none" role="img"
                 aria-label={ "Messages per " (unit) ", at most " (grouped(max)) }
-                class="h-40 w-full text-floor-3 dark:text-haint" {
+                class="h-40 w-full text-accent" {
                 // Closed explicitly: inside SVG, an open `<line>` would swallow the bars.
                 line x1="0" y1="99.5" x2=(width) y2="99.5" stroke="currentColor" stroke-opacity="0.25" vector-effect="non-scaling-stroke" {}
                 g fill="currentColor" {
@@ -87,7 +87,7 @@ fn chart(summary: &Summary) -> Markup {
 
 fn total(label: &str, key: &str, value: i64) -> Markup {
     html! {
-        div class="rounded-xl border border-line p-4 dark:border-night-line" {
+        div class="card p-4" {
             p class="text-sm font-semibold text-muted dark:text-haint" { (label) }
             p class="mt-1 text-2xl font-bold" data-stat=(key) { (grouped(value)) }
         }
@@ -96,7 +96,7 @@ fn total(label: &str, key: &str, value: i64) -> Markup {
 
 fn section(title: &str, body: &Markup) -> Markup {
     html! {
-        section class="rounded-xl border border-line p-4 dark:border-night-line" {
+        section class="card p-4" {
             h2 class="mb-3 font-bold" { (title) }
             (body)
         }
@@ -130,7 +130,7 @@ fn ranking(key: &str, people: &[Person], unit: (&str, &str), ctx: &Context) -> M
                                 span class="shrink-0 text-muted dark:text-haint" { (plural(person.count, unit.0, unit.1)) }
                             }
                             div class="mt-1 h-1.5 rounded-full bg-screen dark:bg-night-2" {
-                                div class="h-1.5 rounded-full bg-floor-3 dark:bg-haint" style={ "width: " (format!("{:.0}", share(person.count, max))) "%" } {}
+                                div class="h-1.5 rounded-full bg-accent" style={ "width: " (format!("{:.0}", share(person.count, max))) "%" } {}
                             }
                         }
                     }

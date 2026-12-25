@@ -28,8 +28,8 @@ const MANIFEST: &str = r##"{
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#24403C",
-  "theme_color": "#24403C",
+  "background_color": "#1F3A3B",
+  "theme_color": "#1F3A3B",
   "categories": ["social", "productivity"],
   "icons": [
     { "src": "/assets/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },

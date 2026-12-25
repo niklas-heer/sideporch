@@ -40,7 +40,7 @@ pub fn list_page(
                 "Libraries hold code that automations share with " code { "require" } "."
             }
             @if let Some(count) = imported {
-                p role="status" class="mb-5 rounded-lg border border-line bg-haint-2 px-3 py-2 text-sm text-floor dark:border-night-line dark:bg-floor-2 dark:text-haint-2" {
+                p role="status" class="mb-5 rounded-lg bg-haint-2 px-3 py-2 text-sm text-floor dark:bg-floor-2 dark:text-haint-2" {
                     @if count == 0 {
                         "Nothing was imported."
                     } @else {
@@ -77,8 +77,8 @@ pub fn list_page(
                             input type="checkbox" name="id" value=(automation.id) form="export-form"
                                 aria-label={ "Export " (automation.name) } class="h-4 w-4 shrink-0 accent-floor";
                             a href={ "/automations/" (automation.id) }
-                                class="flex min-w-0 flex-1 items-start gap-3 rounded-xl border border-line px-4 py-3 hover:border-floor-3 dark:border-night-line" {
-                                (icon(icons::LIGHTNING, "mt-0.5 h-5 w-5 shrink-0 text-floor-3 dark:text-haint"))
+                                class="flex min-w-0 flex-1 items-start gap-3 card border border-transparent px-4 py-3 hover:border-accent" {
+                                (icon(icons::LIGHTNING, "mt-0.5 h-5 w-5 shrink-0 text-accent"))
                                 span class="min-w-0 flex-1" {
                                     span class="block truncate font-semibold" { (automation.name) }
                                     @if let Some(triggers) = triggers.get(&automation.id) {
@@ -111,8 +111,8 @@ pub fn list_page(
                             input type="checkbox" name="id" value=(library.id) form="export-form"
                                 aria-label={ "Export " (library.name) } class="h-4 w-4 shrink-0 accent-floor";
                             a href={ "/automations/" (library.id) }
-                                class="flex min-w-0 flex-1 items-center gap-3 rounded-xl border border-line px-4 py-3 hover:border-floor-3 dark:border-night-line" {
-                                (icon(icons::BOOKS, "h-5 w-5 shrink-0 text-floor-3 dark:text-haint"))
+                                class="flex min-w-0 flex-1 items-center gap-3 card border border-transparent px-4 py-3 hover:border-accent" {
+                                (icon(icons::BOOKS, "h-5 w-5 shrink-0 text-accent"))
                                 span class="min-w-0 flex-1" {
                                     code class="block truncate font-mono font-semibold" { "require(\"" (library.name) "\")" }
                                     span class="block text-xs text-muted dark:text-haint" { "Changed " (timestamp(library.updated_at)) }
@@ -216,7 +216,7 @@ pub fn editor_page(shell: &Shell<'_>, editor: &Editor<'_>) -> Markup {
                 }
                 aside class="w-full space-y-6 xl:w-96 xl:shrink-0" {
                     @if let Some(triggers) = editor.triggers {
-                        section aria-labelledby="listens-heading" class="rounded-xl border border-line p-4 dark:border-night-line" {
+                        section aria-labelledby="listens-heading" class="card p-4" {
                             h2 id="listens-heading" class="font-bold" { "Listens to" }
                             @if triggers.is_empty() {
                                 p class="mt-1 text-sm text-muted dark:text-haint" { "Nothing yet: the script registers no events, schedules, commands or webhook." }
@@ -395,7 +395,7 @@ fn webhook_section(id: i64, url: &str) -> Markup {
 
 fn test_panel(library: bool) -> Markup {
     html! {
-        section data-test-panel hidden aria-labelledby="test-heading" class="rounded-xl border border-line p-4 dark:border-night-line" {
+        section data-test-panel hidden aria-labelledby="test-heading" class="card p-4" {
             h2 id="test-heading" class="font-bold" { "Test run" }
             p class="mb-3 mt-1 text-sm text-muted dark:text-haint" {
                 @if library {
@@ -479,7 +479,7 @@ fn test_panel(library: bool) -> Markup {
 
 fn ai_panel(ready: bool, is_admin: bool) -> Markup {
     html! {
-        section data-ai-panel hidden aria-labelledby="ai-heading" class="rounded-xl border border-line p-4 dark:border-night-line" {
+        section data-ai-panel hidden aria-labelledby="ai-heading" class="card p-4" {
             h2 id="ai-heading" class="flex items-center gap-2 font-bold" { (icon(icons::SPARKLE, "h-5 w-5")) "Ask AI" }
             @if ready {
                 p class="mb-3 mt-1 text-sm text-muted dark:text-haint" {
@@ -515,7 +515,7 @@ fn runs_section(runs: &[AutomationRun]) -> Markup {
             } @else {
                 ol class="space-y-2" {
                     @for run in runs {
-                        li class="rounded-lg border border-line px-3 py-2 text-sm dark:border-night-line" {
+                        li class="card px-3 py-2 text-sm" {
                             div class="flex flex-wrap items-center gap-2" {
                                 span class="rounded bg-screen px-2 font-mono text-xs dark:bg-night-2" { (run.trigger) }
                                 (datetime(run.started_at))
@@ -545,7 +545,7 @@ fn history_section(id: Option<i64>, versions: &[AutomationVersion]) -> Markup {
         &html! {
             ol class="space-y-2" {
                 @for (index, version) in versions.iter().enumerate() {
-                    li class="rounded-lg border border-line px-3 py-2 text-sm dark:border-night-line" {
+                    li class="card px-3 py-2 text-sm" {
                         details {
                             summary class="flex cursor-pointer flex-wrap items-center gap-2" {
                                 (datetime(version.saved_at))
@@ -795,12 +795,12 @@ pub fn import_preview(
                 }
                 ol class="space-y-3" {
                     @for (index, plan) in plans.iter().enumerate() {
-                        li class="rounded-xl border border-line p-4 dark:border-night-line" data-import-item {
+                        li class="card p-4" data-import-item {
                             div class="flex flex-wrap items-center gap-2" {
                                 @if plan.item.is_library() {
-                                    (icon(icons::BOOKS, "h-5 w-5 shrink-0 text-floor-3 dark:text-haint"))
+                                    (icon(icons::BOOKS, "h-5 w-5 shrink-0 text-accent"))
                                 } @else {
-                                    (icon(icons::LIGHTNING, "h-5 w-5 shrink-0 text-floor-3 dark:text-haint"))
+                                    (icon(icons::LIGHTNING, "h-5 w-5 shrink-0 text-accent"))
                                 }
                                 span class="font-semibold" { (plan.item.name) }
                                 @if plan.item.is_library() { span class="text-xs text-muted dark:text-haint" { "library" } }
@@ -882,7 +882,7 @@ pub fn browse_page(
                 "Sideporch doesn't review what's listed, so read a script before you switch it on."
             }
             @if let Some(notice) = notice {
-                p role="status" class="mb-5 rounded-lg border border-line bg-haint-2 px-3 py-2 text-sm text-floor dark:border-night-line dark:bg-floor-2 dark:text-haint-2" { (notice) }
+                p role="status" class="mb-5 rounded-lg bg-haint-2 px-3 py-2 text-sm text-floor dark:bg-floor-2 dark:text-haint-2" { (notice) }
             }
             @if let Err(error) = entries {
                 p class="mb-5 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-900 dark:border-red-900 dark:bg-red-950 dark:text-red-200" {
@@ -895,7 +895,7 @@ pub fn browse_page(
                 }
                 ul class="space-y-3" {
                     @for entry in entries {
-                        li class="rounded-xl border border-line p-4 dark:border-night-line" data-store-entry {
+                        li class="card p-4" data-store-entry {
                             div class="flex flex-wrap items-baseline gap-2" {
                                 span class="font-semibold" { (entry.name) }
                                 span class="text-xs text-muted dark:text-haint" { "version " (entry.version) }

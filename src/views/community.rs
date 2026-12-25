@@ -69,7 +69,7 @@ fn signup_extras(joining: &Joining, ctx: &Context) -> Markup {
             input id="website" name="website" type="text" tabindex="-1" autocomplete="off";
         }
         @if !joining.rules.is_empty() {
-            div class="mb-4 rounded-lg border border-line p-3 text-sm dark:border-night-line" {
+            div class="mb-4 card p-3 text-sm" {
                 p class="mb-1 font-semibold" { "The rules here" }
                 div class="rich max-h-48 overflow-y-auto" { (PreEscaped(crate::markdown::render(&joining.rules, ctx))) }
                 label class="mt-2 flex gap-2 font-semibold" {
@@ -97,7 +97,7 @@ pub fn waiting_page(display_name: &str) -> Markup {
 fn saved_note(saved: bool) -> Markup {
     html! {
         @if saved {
-            p role="status" class="mb-4 rounded-lg border border-line bg-haint-2 px-3 py-2 text-sm text-floor dark:border-night-line dark:bg-floor-2 dark:text-haint-2" {
+            p role="status" class="mb-4 rounded-lg bg-haint-2 px-3 py-2 text-sm text-floor dark:bg-floor-2 dark:text-haint-2" {
                 "Saved."
             }
         }
@@ -149,7 +149,7 @@ pub fn community_page(
                     legend class="mb-2 font-bold" { "How people join" }
                     div class="space-y-2" {
                         @for (mode, label, hint) in modes {
-                            label class="flex cursor-pointer gap-3 rounded-lg border border-line p-3 has-[:checked]:border-floor-3 dark:border-night-line" {
+                            label class="flex cursor-pointer gap-3 rounded-lg border border-line p-3 has-[:checked]:border-accent dark:border-night-line" {
                                 input type="radio" name="registration" value=(mode.key()) checked[joining.registration == mode] class="mt-1";
                                 span {
                                     span class="block font-semibold" { (label) }
@@ -175,7 +175,7 @@ pub fn community_page(
                     div class="space-y-3" {
                         @for (level, name, hint) in LEVELS {
                             @let count = counts.iter().find(|(number, _)| *number == level).map_or(0, |(_, count)| *count);
-                            div class="rounded-lg border border-line p-3 dark:border-night-line" {
+                            div class="card p-3" {
                                 p class="font-semibold" {
                                     (level) " · " (name)
                                     span class="ml-2 text-sm font-normal text-muted dark:text-haint" {
@@ -229,7 +229,7 @@ fn roles_section(roles: &[Role]) -> Markup {
                 @if !roles.is_empty() {
                     ul class="mb-4 space-y-2" {
                         @for role in roles {
-                            li class="flex items-center gap-3 rounded-lg border border-line px-3 py-2 dark:border-night-line" {
+                            li class="flex items-center gap-3 card px-3 py-2" {
                                 div class="min-w-0 flex-1" {
                                     p class="font-semibold" { (role.name) }
                                     p class="text-sm text-muted dark:text-haint" {
@@ -364,7 +364,7 @@ pub fn moderation_page(
                 } @else {
                     ul class="space-y-3" {
                         @for signup in signups {
-                            li class="rounded-xl border border-line p-4 dark:border-night-line" {
+                            li class="card p-4" {
                                 p class="font-semibold" { (signup.display_name) " " span class="font-normal text-muted dark:text-haint" { "@" (signup.username) } }
                                 p class="text-xs text-muted dark:text-haint" { "Asked " (timestamp(signup.created_at)) }
                                 @if !signup.note.is_empty() {
@@ -389,7 +389,7 @@ pub fn moderation_page(
                 } @else {
                     ul class="space-y-4" {
                         @for report in reports {
-                            li class="rounded-xl border border-line dark:border-night-line" {
+                            li class="card" {
                                 p class="border-b border-line px-4 py-2 text-sm dark:border-night-line" {
                                     span class="font-semibold" { (report.reporter) }
                                     " reported this in " (if report.channel == "a conversation" { "a conversation".to_owned() } else { format!("#{}", report.channel) })

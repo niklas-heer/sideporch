@@ -37,7 +37,7 @@ pub fn page(shell: &Shell<'_>, emoji: &[CustomEmoji], error: Option<&str>) -> Ma
                 } @else {
                     ul class="grid grid-cols-1 gap-2 sm:grid-cols-2" {
                         @for item in emoji {
-                            li class="flex items-center gap-3 rounded-xl border border-line px-3 py-2 dark:border-night-line" {
+                            li class="flex items-center gap-3 card px-3 py-2" {
                                 img src={ "/files/" (item.file_id) } alt="" class="h-8 w-8 object-contain";
                                 div class="min-w-0 flex-1" {
                                     p class="truncate font-semibold" { ":" (item.name) ":" }

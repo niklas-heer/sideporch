@@ -183,7 +183,7 @@ fn servers_section(shell: &Shell<'_>, settings: &ChannelSettings<'_>) -> Markup 
         &html! {
             @if let Some((share, instance)) = host {
                 div class="mb-4 flex flex-wrap items-center gap-3" data-shared-by=(instance.handle) {
-                    (icon(icons::GLOBE, "h-5 w-5 text-floor-3 dark:text-haint"))
+                    (icon(icons::GLOBE, "h-5 w-5 text-accent"))
                     span class="min-w-0 flex-1" {
                         "Shared by " strong { (server_label(instance)) } " "
                         span class="text-sm text-muted dark:text-haint" { (instance.handle) }
@@ -200,7 +200,7 @@ fn servers_section(shell: &Shell<'_>, settings: &ChannelSettings<'_>) -> Markup 
                 ul class="mb-4" {
                     @for (share, instance) in &current {
                         li class="flex items-center gap-3 border-b border-line py-2 last:border-b-0 dark:border-night-line" data-shared-with=(instance.handle) {
-                            (icon(icons::GLOBE, "h-5 w-5 text-floor-3 dark:text-haint"))
+                            (icon(icons::GLOBE, "h-5 w-5 text-accent"))
                             span class="min-w-0 flex-1 truncate" {
                                 (server_label(instance)) " "
                                 span class="text-sm text-muted dark:text-haint" {
@@ -288,9 +288,9 @@ fn outgoing_section(settings: &ChannelSettings<'_>) -> Markup {
             @if !settings.outgoing.is_empty() {
                 ul class="mb-5 space-y-4" {
                     @for hook in settings.outgoing {
-                        li class="rounded-xl border border-line p-4 dark:border-night-line" {
+                        li class="card p-4" {
                             div class="mb-2 flex items-center gap-2" {
-                                (icon(icons::PAPER_PLANE_RIGHT, "h-5 w-5 text-floor-3 dark:text-haint"))
+                                (icon(icons::PAPER_PLANE_RIGHT, "h-5 w-5 text-accent"))
                                 span class="font-semibold" { (hook.name) }
                                 form method="post" action={ "/c/" (channel.id) "/outgoing/" (hook.id) "/delete" } class="ml-auto" {
                                     button type="submit" class="btn-quiet text-sm" aria-label={ "Delete outgoing webhook " (hook.name) } {
@@ -347,9 +347,9 @@ fn webhooks_section(settings: &ChannelSettings<'_>) -> Markup {
             @if !settings.hooks.is_empty() {
                 ul class="mb-5 space-y-4" {
                     @for hook in settings.hooks {
-                        li class="rounded-xl border border-line p-4 dark:border-night-line" {
+                        li class="card p-4" {
                             div class="mb-2 flex items-center gap-2" {
-                                (icon(icons::WEBHOOKS_LOGO, "h-5 w-5 text-floor-3 dark:text-haint"))
+                                (icon(icons::WEBHOOKS_LOGO, "h-5 w-5 text-accent"))
                                 span class="font-semibold" { (hook.name) }
                                 form method="post" action={ "/c/" (channel.id) "/webhooks/" (hook.id) "/delete" } class="ml-auto" {
                                     button type="submit" class="btn-quiet text-sm" aria-label={ "Delete webhook " (hook.name) } {

@@ -34,18 +34,54 @@
   unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
 }
 
-:root { color-scheme: light; }
+:root { color-scheme: light; accent-color: var(--accent); }
 :root.dark { color-scheme: dark; }
 
 :focus-visible {
-  outline: 3px solid var(--floor-3);
+  outline: 3px solid var(--accent);
   outline-offset: 2px;
   border-radius: 6px;
 }
 
+/* The porch: the floor runs under the sidebar and around the panels, and
+   each panel (a channel, its thread, a page) is a lit room on it. Panels
+   part by surface and space, so nothing needs a line between them. */
+#app { background: var(--floor); }
+#app > main, #app > aside { background: var(--white); }
+.dark #app > main, .dark #app > aside { background: var(--night); }
+@media (min-width: 48rem) {
+  #app > main, #app > aside { margin: 0.5rem 0.5rem 0.5rem 0; border-radius: 0.875rem; overflow: hidden; }
+}
+/* The porch light, over the name. */
+#app > nav { background-image: radial-gradient(22rem 15rem at 2.4rem 1.6rem, color-mix(in srgb, var(--lamp) 14%, transparent), color-mix(in srgb, var(--lamp) 4%, transparent) 45%, transparent 75%); }
+#app > nav .rounded-full.bg-lamp { box-shadow: 0 0 0.55rem color-mix(in srgb, var(--lamp) 60%, transparent); }
+#app > nav :focus-visible, .dusk > main > a:focus-visible { outline-color: var(--lamp); }
+
+/* Signing in: the porch at dusk. */
+.dusk {
+  background-image:
+    radial-gradient(44rem 30rem at 50% 24%, color-mix(in srgb, var(--lamp) 20%, transparent), color-mix(in srgb, var(--lamp) 8%, transparent) 38%, color-mix(in srgb, var(--lamp) 2%, transparent) 62%, transparent 80%),
+    linear-gradient(color-mix(in srgb, var(--floor) 82%, #000), var(--floor) 60%, var(--floor-2));
+  background-attachment: fixed;
+}
+
+/* The message box, a little above the messages. Its send button lights up
+   once there is something to send. */
+.composer-box { box-shadow: 0 1px 2px rgb(0 0 0 / 0.04), 0 6px 20px -8px rgb(0 0 0 / 0.12); }
+.composer-box:focus-within { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent), 0 6px 20px -8px rgb(0 0 0 / 0.12); }
+[data-composer]:has([data-file-list].hidden):has(textarea:placeholder-shown) .composer-box > button[type="submit"]:not(:hover, :focus-visible) { background: transparent; color: var(--muted); }
+.dark [data-composer]:has([data-file-list].hidden):has(textarea:placeholder-shown) .composer-box > button[type="submit"]:not(:hover, :focus-visible) { color: var(--haint); }
+
+/* Quiet surfaces have no outline of their own; draw one for people who
+   need it. */
+[data-theme="high-contrast"] :is(.card, .btn-quiet, [data-reaction-form] button, [data-poll], [data-poll] button.rounded-lg) { border: 1px solid var(--line); }
+@media (prefers-contrast: more) {
+  :is(.card, .btn-quiet, [data-reaction-form] button, [data-poll], [data-poll] button.rounded-lg) { border: 1px solid currentcolor; }
+}
+
 /* Message text rendered from Slack-style markup. */
 .rich { overflow-wrap: anywhere; line-height: 1.5; }
-.rich a { color: var(--floor-3); text-decoration: underline; text-underline-offset: 2px; }
+.rich a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
 .rich code {
   font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   font-size: 0.875em;
@@ -73,7 +109,9 @@
 .rich ul, .rich ol { margin: 0.25rem 0; padding-left: 1.5rem; }
 .rich ul { list-style: disc; }
 .rich ol { list-style: decimal; }
-.rich li > input[type="checkbox"] { margin-right: 0.4rem; vertical-align: middle; }
+.rich li > input[type="checkbox"] { appearance: none; width: 1rem; height: 1rem; margin: 0 0.45rem 0 0; vertical-align: -0.125rem; border: 1.5px solid var(--muted); border-radius: 4px; }
+.rich li > input[type="checkbox"]:checked { border-color: var(--accent); background: var(--accent); }
+.rich li > input[type="checkbox"]:checked::before { content: ""; display: block; width: 100%; height: 100%; background: var(--white); clip-path: polygon(20% 47%, 12% 57%, 41% 82%, 87% 26%, 77% 18%, 39% 64%); }
 .rich ul:has(> li > input[type="checkbox"]) { list-style: none; padding-left: 0.25rem; }
 .rich hr { margin: 0.75rem 0; border: 0; border-top: 1px solid var(--line); }
 .rich table { margin: 0.4rem 0; border-collapse: collapse; display: block; max-width: 100%; overflow-x: auto; }
@@ -81,7 +119,7 @@
 .rich th { background: var(--screen); font-weight: 700; }
 .rich pre.mermaid { background: none; padding: 0.25rem 0; text-align: center; white-space: pre; }
 .rich pre.mermaid:not([data-processed]) { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 0.8rem; color: var(--muted); text-align: left; }
-.rich blockquote[class^="markdown-alert-"] { padding: 0.4rem 0.75rem; border-left-width: 4px; border-left-color: var(--floor-3); border-radius: 0 6px 6px 0; background: var(--screen); color: inherit; }
+.rich blockquote[class^="markdown-alert-"] { padding: 0.4rem 0.75rem; border-left-width: 4px; border-left-color: var(--accent); border-radius: 0 6px 6px 0; background: var(--screen); color: inherit; }
 .rich blockquote[class^="markdown-alert-"]::before { display: block; margin-bottom: 0.15rem; font-weight: 700; }
 .rich .markdown-alert-note::before { content: "Note"; }
 .rich .markdown-alert-tip::before { content: "Tip"; }
@@ -99,9 +137,9 @@
 }
 
 /* Dark mode, from the theme's dark palette. */
-.dark .rich a { color: var(--haint); }
 .dark .rich code, .dark .rich pre { background: var(--night-2); }
-.dark .rich blockquote { border-left-color: var(--floor-3); color: var(--haint); }
+.dark .rich li > input[type="checkbox"]:checked::before { background: var(--night); }
+.dark .rich blockquote { border-left-color: var(--night-line); color: var(--haint); }
 .dark .rich hr, .dark .rich th, .dark .rich td { border-color: var(--night-line); }
 .dark .rich th, .dark .rich blockquote[class^="markdown-alert-"] { background: var(--night-2); }
 .dark .rich pre.mermaid:not([data-processed]) { color: var(--haint); }
@@ -135,7 +173,7 @@ html:not([data-pointer]) li:focus-within > .message-tools,
   background: var(--code-bg);
   resize: vertical;
 }
-.code-editor.is-enhanced:focus-within { border-color: var(--floor-3); }
+.code-editor.is-enhanced:focus-within { border-color: var(--accent); }
 .code-gutter, .code-highlight, .code-input, .code-preview {
   font-family: var(--code-font);
   font-size: 0.8125rem;
@@ -175,7 +213,7 @@ html:not([data-pointer]) li:focus-within > .message-tools,
   caret-color: var(--ink);
   outline: none;
 }
-.code-input::selection { color: transparent; background: rgba(59, 102, 96, 0.25); }
+.code-input::selection { color: transparent; background: color-mix(in srgb, var(--accent) 25%, transparent); }
 .code-editor.is-enhanced :focus-visible { outline: none; }
 .tok-k { color: #8B2F6B; font-weight: 600; }
 .tok-s { color: #2F6B2F; }
@@ -228,15 +266,13 @@ html:not([data-pointer]) li:focus-within > .message-tools,
   font-size: 0.75rem;
   white-space: pre;
 }
-.test-action { color: var(--floor-3); font-weight: 600; }
+.test-action { color: var(--accent); font-weight: 600; }
 
 /* Dark mode, from the theme's dark palette. */
 .dark .code-editor.is-enhanced { --code-bg: var(--night); --code-gutter: var(--night-2); border-color: var(--night-line); }
-.dark .code-editor.is-enhanced:focus-within { border-color: var(--haint); }
 .dark .code-gutter { color: #6E8480; }
 .dark .code-highlight { color: var(--haint-2); }
 .dark .code-input { caret-color: var(--haint-2); }
-.dark .code-input::selection { background: rgba(185, 224, 218, 0.25); }
 .dark .tok-k { color: #E59BCB; }
 .dark .tok-s { color: #A6D98C; }
 .dark .tok-c { color: #7F918D; }
@@ -252,7 +288,6 @@ html:not([data-pointer]) li:focus-within > .message-tools,
 .dark .code-completions span, .dark .test-meta { color: var(--haint); }
 .dark .problem:hover { background: var(--night-2); }
 .dark .test-log, .dark .code-preview { background: var(--night-2); }
-.dark .test-action { color: var(--haint); }
 
 /* A hover card about someone, placed by app.js. */
 .person-card { position: fixed; z-index: 60; }
@@ -288,16 +323,16 @@ html, body {
 }
 
 /* The chosen theme in the theme picker. */
-[data-theme-card]:has(input:checked) { border-color: var(--floor-3); }
-[data-theme-card]:has(input:focus-visible) { outline: 3px solid var(--floor-3); outline-offset: 2px; }
+[data-theme-card]:has(input:checked) { border-color: var(--accent); }
+[data-theme-card]:has(input:focus-visible) { outline: 3px solid var(--accent); outline-offset: 2px; }
 
 /* The account menu's summary shows a person, not a disclosure triangle. */
 [data-account-menu] > summary::-webkit-details-marker { display: none; }
 
 /* The box beside each option in polls where people pick several. */
 .poll-check { display: inline-block; width: 0.9rem; height: 0.9rem; flex-shrink: 0; border: 1.5px solid var(--muted); border-radius: 3px; }
-[aria-pressed="true"] .poll-check { border-color: var(--floor-3); background: var(--floor-3) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5l3 3 6-7' fill='none' stroke='white' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 100% no-repeat; }
-.dark [aria-pressed="true"] .poll-check { border-color: var(--haint); background-color: var(--floor-3); }
+[aria-pressed="true"] .poll-check { border-color: var(--accent); background: var(--floor-3) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5l3 3 6-7' fill='none' stroke='white' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 100% no-repeat; }
+.dark [aria-pressed="true"] .poll-check { background-color: var(--floor-3); }
 
 /* Forms in popovers, such as creating a poll, open centred over a dimmed page. */
 .dialog-popover:popover-open { position: fixed; inset: 0; margin: auto; height: fit-content; max-height: calc(100dvh - 2rem); overflow-y: auto; }

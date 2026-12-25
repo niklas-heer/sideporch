@@ -33,7 +33,7 @@ pub struct OidcLink<'a> {
 
 fn notice(text: &str) -> Markup {
     html! {
-        p role="status" class="mb-5 rounded-lg border border-line bg-haint-2 px-3 py-2 text-sm text-floor dark:border-night-line dark:bg-floor-2 dark:text-haint-2" {
+        p role="status" class="mb-5 rounded-lg bg-haint-2 px-3 py-2 text-sm text-floor dark:bg-floor-2 dark:text-haint-2" {
             (text)
         }
     }
@@ -54,7 +54,7 @@ const fn requirement_text(requirement: Requirement) -> &'static str {
 /// New recovery codes, shown once.
 fn recovery_box(codes: &[String]) -> Markup {
     html! {
-                section class="mb-8 rounded-xl border-2 border-floor-3 p-4" {
+                section class="mb-8 rounded-xl border-2 border-accent p-4" {
                     h2 class="mb-1 font-bold" { "Your recovery codes" }
                     p class="mb-3 text-sm text-muted dark:text-haint" {
                         "Each works once, instead of a code from your app or a passkey, if you lose your phone. "
@@ -75,7 +75,7 @@ fn oidc_section(link: &OidcLink<'_>) -> Markup {
     html! {
             (section("Single sign-on", "Sign in with the account your team's identity provider gives you, instead of a password. The provider is set up by an admin.", &html! {
                 @if link.linked {
-                    p class="mb-4 flex items-center gap-2 font-semibold" { (icon(icons::SHIELD_CHECK, "h-5 w-5 text-floor-3 dark:text-haint")) "Linked to this account" }
+                    p class="mb-4 flex items-center gap-2 font-semibold" { (icon(icons::SHIELD_CHECK, "h-5 w-5 text-accent")) "Linked to this account" }
                     @if link.can_unlink {
                         form method="post" action="/settings/security/oidc/unlink" {
                             button type="submit" class="btn-quiet text-sm" { "Unlink" }
@@ -116,7 +116,7 @@ pub fn settings_page(shell: &Shell<'_>, view: &SecurityView<'_>) -> Markup {
                 @if !view.passkeys.is_empty() {
                     ul class="mb-4 space-y-2" {
                         @for passkey in view.passkeys {
-                            li class="flex items-center gap-3 rounded-lg border border-line px-3 py-2 dark:border-night-line" {
+                            li class="flex items-center gap-3 card px-3 py-2" {
                                 (icon(icons::FINGERPRINT, "h-5 w-5 shrink-0 text-muted dark:text-haint"))
                                 div class="min-w-0 flex-1" {
                                     p class="truncate font-semibold" { (passkey.name) }
@@ -146,7 +146,7 @@ pub fn settings_page(shell: &Shell<'_>, view: &SecurityView<'_>) -> Markup {
             (section("Authenticator app", "Asks for a six-digit code from an app like 1Password, Google Authenticator or Aegis after your password.", &html! {
                 @if factors.totp {
                     div class="flex flex-wrap items-center gap-3" {
-                        p class="flex items-center gap-2 font-semibold" { (icon(icons::SHIELD_CHECK, "h-5 w-5 text-floor-3 dark:text-haint")) "On" }
+                        p class="flex items-center gap-2 font-semibold" { (icon(icons::SHIELD_CHECK, "h-5 w-5 text-accent")) "On" }
                         form method="post" action="/settings/security/totp/delete" {
                             button type="submit" class="btn-quiet text-sm" { "Turn off" }
                         }
@@ -429,7 +429,7 @@ pub fn policy_page(
                     legend class="mb-2 font-bold" { "What signing in takes" }
                     div class="space-y-2" {
                         @for (requirement, label, hint) in choices {
-                            label class="flex cursor-pointer gap-3 rounded-lg border border-line p-3 has-[:checked]:border-floor-3 dark:border-night-line" {
+                            label class="flex cursor-pointer gap-3 rounded-lg border border-line p-3 has-[:checked]:border-accent dark:border-night-line" {
                                 input type="radio" name="require" value=(requirement.key()) checked[policy.require == requirement] class="mt-1";
                                 span {
                                     span class="block font-semibold" { (label) }
