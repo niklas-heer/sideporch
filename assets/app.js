@@ -416,6 +416,9 @@
       .catch(() => toast("Your ranking wasn't saved. Check your connection."));
   });
 
+  // Why the server refused something, from the page it answers with.
+  const refusalIn = (page) => new DOMParser().parseFromString(page, "text/html").querySelector("main p, p")?.textContent ?? "";
+
   // The poll form posts in the background and closes when the poll is up.
   document.addEventListener("submit", async (event) => {
     const form = event.target.closest("form[data-poll-form]");
@@ -434,7 +437,7 @@
       return;
     }
     const page = response ? await response.text() : "";
-    const message = new DOMParser().parseFromString(page, "text/html").querySelector("main p, p")?.textContent;
+    const message = refusalIn(page);
     error.textContent = response ? message || "That poll didn't work. Check it and try again." : "That didn't work. Check your connection.";
     error.classList.remove("hidden");
   });
@@ -1342,8 +1345,8 @@
         if (!response || response.status >= 500) throw new Error("Your message wasn't sent. Check your connection and try again.");
         pendingSend = null;
         if (!response.ok) {
-          const reason = response.status === 413 ? "Those files are too large." : await response.text();
-          throw new Error(reason.includes("<") ? "" : reason);
+          if (response.status === 413) throw new Error("Those files are too large.");
+          throw new Error(response.status === 400 ? refusalIn(await response.text()) : "");
         }
         // A slash command answers privately instead of posting.
         if (response.headers.get("content-type")?.includes("application/json")) {
