@@ -12,7 +12,7 @@ use jiff::{Span, Timestamp, Zoned, civil, tz::TimeZone};
 use crate::{
     AppState,
     error::{AppError, AppResult},
-    messages::{self, Draft, Sender},
+    messages::{self, Draft, Sender, Waiting},
     now_ms,
     quotes::Answering,
     store,
@@ -292,6 +292,7 @@ async fn send_scheduled(state: &AppState, message: store::Scheduled) -> AppResul
     let user_id = message.user_id;
     let channel_id = message.channel_id;
     let parent_id = message.parent_id;
+    let waiting = Waiting::Scheduled(message.id);
     let (active, channel) = state
         .db
         .call(move |conn| {
@@ -306,6 +307,7 @@ async fn send_scheduled(state: &AppState, message: store::Scheduled) -> AppResul
     }
     let refused = match channel {
         None => "the conversation is gone, or you are no longer in it".to_owned(),
+        Some(channel) if channel.left => "you left the channel".to_owned(),
         Some(channel) if !channel.may_write(parent_id.is_some()) => {
             "you can't write there anymore".to_owned()
         }
@@ -324,7 +326,7 @@ async fn send_scheduled(state: &AppState, message: store::Scheduled) -> AppResul
                 client_nonce: Some(format!("scheduled-{}-{}", message.id, message.created_at)),
                 quote: message.quote.map(Answering::Earlier),
             };
-            match messages::post(state, draft).await {
+            match messages::post_waiting(state, draft, waiting).await {
                 Ok(_) => return Ok(()),
                 Err(AppError::NotFound | AppError::Gone(_)) => {
                     "the thread it answers was deleted".to_owned()
@@ -340,7 +342,7 @@ async fn send_scheduled(state: &AppState, message: store::Scheduled) -> AppResul
         refused.trim_end_matches('.'),
         message.body
     );
-    note_to_self(state, user_id, "Scheduled", ":calendar:", body).await
+    note_to_self(state, user_id, waiting, body).await
 }
 
 /// Posts a reminder in the person's notes to self.
@@ -354,18 +356,22 @@ async fn send_reminder(state: &AppState, reminder: &store::Reminder) -> AppResul
             )
         },
     );
-    note_to_self(state, reminder.user_id, "Reminder", ":alarm_clock:", body).await
+    let waiting = Waiting::Reminder(reminder.id);
+    note_to_self(state, reminder.user_id, waiting, body).await
 }
 
-/// Posts in someone's conversation with themselves, unless their account is
-/// deactivated.
+/// Posts what came of something that waited in someone's conversation with
+/// themselves, unless their account is deactivated.
 async fn note_to_self(
     state: &AppState,
     user_id: i64,
-    name: &str,
-    icon: &str,
+    waiting: Waiting,
     body: String,
 ) -> AppResult<()> {
+    let (name, icon) = match waiting {
+        Waiting::Scheduled(_) => ("Scheduled", ":calendar:"),
+        Waiting::Reminder(_) => ("Reminder", ":alarm_clock:"),
+    };
     let now = now_ms();
     let channel_id = state
         .db
@@ -379,7 +385,7 @@ async fn note_to_self(
     let Some(channel_id) = channel_id else {
         return Ok(());
     };
-    messages::post(
+    messages::post_waiting(
         state,
         Draft {
             channel_id,
@@ -397,6 +403,7 @@ async fn note_to_self(
             client_nonce: None,
             quote: None,
         },
+        waiting,
     )
     .await
     .map(drop)

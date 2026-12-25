@@ -6,6 +6,7 @@ use crate::{
     AppState,
     automations::{Event, MessageEvent, ReactionEvent},
     error::{AppError, AppResult},
+    federation::{data::Own, outbound},
     markup, now_ms, push,
     quotes::{self, Answering, Quote, Quoting},
     realtime, sounds,
@@ -158,6 +159,8 @@ struct Posted {
     ctx: std::sync::Arc<markup::Context>,
     recipients: store::Recipients,
     automation_event: Option<MessageEvent>,
+    /// Whether other servers hear about it.
+    shared: bool,
 }
 
 /// Where a message from another server came from.
@@ -168,20 +171,111 @@ pub struct Origin {
     pub uid: String,
 }
 
+/// Something waiting to be sent, which is done once its message is stored.
+#[derive(Debug, Clone, Copy)]
+pub enum Waiting {
+    Scheduled(i64),
+    Reminder(i64),
+}
+
+impl Waiting {
+    fn done(self, conn: &rusqlite::Connection) -> AppResult<()> {
+        match self {
+            Self::Scheduled(id) => {
+                conn.execute("DELETE FROM scheduled_messages WHERE id = ?1", [id])?
+            }
+            Self::Reminder(id) => conn.execute("DELETE FROM reminders WHERE id = ?1", [id])?,
+        };
+        Ok(())
+    }
+}
+
 /// Stores `draft` and delivers it. The caller has already checked that the
 /// sender may post in the channel.
 pub async fn post(state: &AppState, draft: Draft) -> AppResult<Message> {
-    post_from(state, draft, None).await
+    store_and_deliver(state, draft, None, None).await
 }
 
-/// Stores `draft`, from this server or, with `origin`, from another one,
-/// delivers it, and passes it on to the servers the channel is shared with.
-pub async fn post_from(
+/// Like [`post`], for a message that waited: it stops waiting in the same
+/// step that stores it, so it is sent exactly once.
+pub async fn post_waiting(state: &AppState, draft: Draft, waiting: Waiting) -> AppResult<Message> {
+    store_and_deliver(state, draft, None, Some(waiting)).await
+}
+
+/// Stores and delivers a message that came from another server.
+pub async fn post_from(state: &AppState, draft: Draft, origin: Origin) -> AppResult<Message> {
+    store_and_deliver(state, draft, Some(origin), None).await
+}
+
+/// Stores a checked draft, with what its author did by sending it. Returns
+/// the new message's id.
+fn insert(
+    conn: &rusqlite::Connection,
+    draft: &Draft,
+    parent_id: Option<i64>,
+    quote: Option<Quoting>,
+    origin: Option<&Origin>,
+    now: i64,
+) -> AppResult<i64> {
+    let Columns {
+        user_id,
+        webhook_id,
+        automation_id,
+        bot_name,
+        bot_icon,
+        bot_id,
+    } = sender_columns(&draft.sender);
+    let id = store::insert_message(
+        conn,
+        &NewMessage {
+            channel_id: draft.channel_id,
+            parent_id,
+            user_id,
+            webhook_id,
+            automation_id,
+            bot_name,
+            bot_icon,
+            bot_id,
+            body: &draft.body,
+            attachments: &draft.attachments,
+            files: &draft.files,
+            gif: draft.gif.as_ref(),
+            poll: draft.poll.as_ref(),
+            buttons: &draft.buttons,
+            created_at: now,
+            client_nonce: draft.client_nonce.as_deref(),
+            quote,
+        },
+    )?;
+    if let Some(origin) = origin {
+        conn.execute(
+            "UPDATE messages SET remote_uid = ?1 WHERE id = ?2",
+            rusqlite::params![origin.uid, id],
+        )?;
+    } else if let Some(user_id) = user_id {
+        store::mark_read(conn, user_id, draft.channel_id, id)?;
+        if let Some(root) = parent_id {
+            store::thread_replied(conn, user_id, root, id, now)?;
+        }
+        // Taking part is how people earn trust.
+        crate::community::refresh(conn, user_id, now)?;
+    }
+    Ok(id)
+}
+
+/// Stores `draft`, delivers it, and passes it on to the servers the channel
+/// is shared with.
+async fn store_and_deliver(
     state: &AppState,
     draft: Draft,
     origin: Option<Origin>,
+    waiting: Option<Waiting>,
 ) -> AppResult<Message> {
     let now = now_ms();
+    let here = state
+        .federation
+        .handle()
+        .zip(state.federation.url().map(ToOwned::to_owned));
     let from = origin.as_ref().map(|origin| origin.instance_id);
     let outcome = state
         .db
@@ -199,60 +293,27 @@ pub async fn post_from(
                     return Err(reused_send_id());
                 }
                 store::delete_unattached_files(&tx, &draft.files)?;
+                if let Some(waiting) = waiting {
+                    waiting.done(&tx)?;
+                }
                 tx.commit()?;
                 return Ok(Outcome::Repeat(Box::new(message)));
             }
             let (parent_id, quote) = check_draft(&tx, &draft)?;
-            let Columns {
-                user_id,
-                webhook_id,
-                automation_id,
-                bot_name,
-                bot_icon,
-                bot_id,
-            } = sender_columns(&draft.sender);
-            let id = store::insert_message(
-                &tx,
-                &NewMessage {
-                    channel_id: draft.channel_id,
-                    parent_id,
-                    user_id,
-                    webhook_id,
-                    automation_id,
-                    bot_name,
-                    bot_icon,
-                    bot_id,
-                    body: &draft.body,
-                    attachments: &draft.attachments,
-                    files: &draft.files,
-                    gif: draft.gif.as_ref(),
-                    poll: draft.poll.as_ref(),
-                    buttons: &draft.buttons,
-                    created_at: now,
-                    client_nonce: draft.client_nonce.as_deref(),
-                    quote,
-                },
-            )?;
-            if let Some(origin) = &origin {
-                tx.execute(
-                    "UPDATE messages SET remote_uid = ?1 WHERE id = ?2",
-                    rusqlite::params![origin.uid, id],
-                )?;
-            } else if let Some(user_id) = user_id {
-                store::mark_read(&tx, user_id, draft.channel_id, id)?;
-                if let Some(root) = parent_id {
-                    store::thread_replied(&tx, user_id, root, id, now)?;
-                }
-                // Taking part is how people earn trust.
-                crate::community::refresh(&tx, user_id, now)?;
+            let id = insert(&tx, &draft, parent_id, quote, origin.as_ref(), now)?;
+            if let Some(waiting) = waiting {
+                waiting.done(&tx)?;
             }
-            tx.commit()?;
-
-            let message = store::message(conn, id)?
+            let message = store::message(&tx, id)?
                 .ok_or_else(|| AppError::internal("new message not found"))?;
-            Ok(Outcome::New(Box::new(prepare_delivery(
-                conn, &draft, message, user_id,
-            )?)))
+            let shared = match &here {
+                Some((handle, url)) => outbound::posted(&tx, &Own { handle, url }, &message, from)?,
+                None => false,
+            };
+            tx.commit()?;
+            let mut posted = prepare_delivery(conn, &draft, message)?;
+            posted.shared = shared;
+            Ok(Outcome::New(Box::new(posted)))
         })
         .await?;
     let posted = match outcome {
@@ -261,7 +322,9 @@ pub async fn post_from(
     };
 
     deliver(state, &posted);
-    crate::federation::outbound::posted(state, &posted.message, from).await;
+    if posted.shared {
+        state.federation.wake.notify_one();
+    }
     let Posted {
         message,
         automation_event,
@@ -288,8 +351,11 @@ fn prepare_delivery(
     conn: &rusqlite::Connection,
     draft: &Draft,
     message: Message,
-    user_id: Option<i64>,
 ) -> AppResult<Posted> {
+    let user_id = match draft.sender {
+        Sender::User(id) => Some(id),
+        _ => None,
+    };
     let reply_count = match message.parent_id {
         Some(parent) => store::message(conn, parent)?.map(|parent| parent.reply_count),
         None => None,
@@ -309,6 +375,7 @@ fn prepare_delivery(
         recipients,
         automation_event,
         message,
+        shared: false,
     })
 }
 

@@ -637,6 +637,75 @@ async fn a_scheduled_message_without_a_conversation_comes_back() {
     );
 }
 
+/// Schedules `body` for tomorrow and returns the id it waits under.
+async fn schedule(browser: &Browser, channel: i64, body: &str) -> String {
+    fetch_post(
+        browser,
+        &format!("/c/{channel}/messages"),
+        &[("body", body), ("send_at", "tomorrow at 8:00")],
+    )
+    .await;
+    let page = browser.page("/scheduled").await;
+    assert!(page.contains(body), "{page}");
+    between(&page, "/scheduled/", "/send").to_owned()
+}
+
+/// Someone's notes to self.
+async fn notes(browser: &Browser) -> String {
+    let own = format!("/dm/{}", browser.user_id().await);
+    let page = common::location(&browser.get(&own).await);
+    browser.page(&page).await
+}
+
+#[tokio::test]
+async fn what_waits_is_sent_once_and_under_an_id_of_its_own() {
+    let server = start().await;
+    let admin = admin(&server).await;
+    let general = home_channel(&admin).await;
+    let mo = invite(&server, &admin, "Mo Member", "mo").await;
+
+    // A page from before the first was sent can't cancel the second.
+    let first = schedule(&mo, general, "The first").await;
+    mo.post(&format!("/scheduled/{first}/send"), &[]).await;
+    let second = schedule(&mo, general, "The second").await;
+    assert_ne!(first, second);
+
+    // It isn't posted in a channel its writer left.
+    mo.post(&format!("/c/{general}/leave"), &[]).await;
+    mo.post(&format!("/scheduled/{second}/send"), &[]).await;
+    let page = notes(&mo).await;
+    assert!(
+        page.contains("you left the channel") && page.contains("The second"),
+        "{page}"
+    );
+    assert!(
+        !admin
+            .page(&format!("/c/{general}"))
+            .await
+            .contains("The second")
+    );
+
+    // A reminder that can't be taken off the list isn't sent either, so
+    // it doesn't arrive twice.
+    mo.type_message(general, "/remind me in 5 minutes to stretch")
+        .await;
+    let conn = rusqlite::Connection::open(server.data_dir().join("sideporch.db")).unwrap();
+    conn.execute_batch(
+        "UPDATE reminders SET remind_at = 0;
+         CREATE TRIGGER broken BEFORE DELETE ON reminders BEGIN SELECT RAISE(ABORT, 'no'); END;",
+    )
+    .unwrap();
+    // Sending something else delivers all that is due.
+    let third = schedule(&mo, general, "The third").await;
+    mo.post(&format!("/scheduled/{third}/send"), &[]).await;
+    assert!(!notes(&mo).await.contains("Reminder: stretch"));
+    conn.execute_batch("DROP TRIGGER broken; UPDATE reminders SET remind_at = 0;")
+        .unwrap();
+    let fourth = schedule(&mo, general, "The fourth").await;
+    mo.post(&format!("/scheduled/{fourth}/send"), &[]).await;
+    assert_eq!(notes(&mo).await.matches("Reminder: stretch").count(), 1);
+}
+
 #[tokio::test]
 async fn reminders_and_scheduled_messages_arrive_later() {
     let server = start().await;

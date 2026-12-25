@@ -952,6 +952,20 @@ ALTER TABLE channel_prefs ADD COLUMN every INTEGER NOT NULL DEFAULT 0;
 CREATE INDEX channel_prefs_every ON channel_prefs (channel_id) WHERE every = 1;
 ",
     ),
+    Migration::Sql(
+        r"
+-- An old page must not cancel a newer scheduled message or reminder.
+INSERT INTO used_ids (name, last_id) VALUES
+    ('scheduled_messages', COALESCE((SELECT MAX(id) FROM scheduled_messages), 0)),
+    ('reminders', COALESCE((SELECT MAX(id) FROM reminders), 0));
+CREATE TRIGGER scheduled_messages_used_ids AFTER DELETE ON scheduled_messages BEGIN
+    UPDATE used_ids SET last_id = old.id WHERE name = 'scheduled_messages' AND last_id < old.id;
+END;
+CREATE TRIGGER reminders_used_ids AFTER DELETE ON reminders BEGIN
+    UPDATE used_ids SET last_id = old.id WHERE name = 'reminders' AND last_id < old.id;
+END;
+",
+    ),
 ];
 
 /// Recreates the search index with prefix indexes, which make the prefix
@@ -1184,6 +1198,8 @@ pub enum Numbered {
     Messages,
     Channels,
     Files,
+    Scheduled,
+    Reminders,
 }
 
 /// The id for a new row: higher than any the table has given out, deleted
@@ -1198,6 +1214,12 @@ pub fn next_id(conn: &Connection, table: Numbered) -> AppResult<i64> {
         }
         Numbered::Files => {
             "SELECT 1 + MAX(last_id, COALESCE((SELECT MAX(id) FROM files), 0)) FROM used_ids WHERE name = 'files'"
+        }
+        Numbered::Scheduled => {
+            "SELECT 1 + MAX(last_id, COALESCE((SELECT MAX(id) FROM scheduled_messages), 0)) FROM used_ids WHERE name = 'scheduled_messages'"
+        }
+        Numbered::Reminders => {
+            "SELECT 1 + MAX(last_id, COALESCE((SELECT MAX(id) FROM reminders), 0)) FROM used_ids WHERE name = 'reminders'"
         }
     };
     Ok(conn.prepare_cached(sql)?.query_row([], |row| row.get(0))?)

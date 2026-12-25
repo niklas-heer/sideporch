@@ -90,6 +90,8 @@ pub struct Federation {
     pub wake: tokio::sync::Notify,
     /// Remembers typing notices, in memory only.
     typing: std::sync::Mutex<typing::Gate>,
+    /// How often in a row storing an event from each server failed.
+    failures: std::sync::Mutex<std::collections::HashMap<i64, u32>>,
 }
 
 impl std::fmt::Debug for Federation {
@@ -127,6 +129,7 @@ impl Federation {
                 http: Http::new(allow_private)?,
                 wake: tokio::sync::Notify::new(),
                 typing: std::sync::Mutex::default(),
+                failures: std::sync::Mutex::default(),
             },
             new,
         ))
@@ -221,6 +224,25 @@ impl Federation {
         self.http
             .call(method, &format!("{target}{path}"), &headers, body, limit)
             .await
+    }
+
+    /// Counts another failure to store an event from a server, and returns
+    /// how many there were in a row.
+    fn failed_again(&self, instance_id: i64) -> u32 {
+        *self
+            .failures
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .entry(instance_id)
+            .and_modify(|count| *count = count.saturating_add(1))
+            .or_insert(1)
+    }
+
+    fn recovered(&self, instance_id: i64) {
+        self.failures
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&instance_id);
     }
 
     /// What this server remembers about typing notices; see [`typing`].

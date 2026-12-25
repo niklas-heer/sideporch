@@ -2368,11 +2368,12 @@ pub fn add_reminder(
     remind_at: i64,
     now: i64,
 ) -> AppResult<i64> {
+    let id = next_id(conn, Numbered::Reminders)?;
     conn.execute(
-        "INSERT INTO reminders (user_id, text, message_id, remind_at, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
-        params![user_id, text, message_id, remind_at, now],
+        "INSERT INTO reminders (id, user_id, text, message_id, remind_at, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![id, user_id, text, message_id, remind_at, now],
     )?;
-    Ok(conn.last_insert_rowid())
+    Ok(id)
 }
 
 const REMINDER_SELECT: &str = "SELECT r.id, r.user_id, r.text,
@@ -2429,10 +2430,12 @@ pub struct NewScheduled<'a> {
 
 pub fn add_scheduled(conn: &Connection, new: &NewScheduled<'_>, now: i64) -> AppResult<i64> {
     let (quotes, quoted_id) = Quoting::columns(new.quote);
+    let id = next_id(conn, Numbered::Scheduled)?;
     conn.execute(
-        "INSERT INTO scheduled_messages (user_id, channel_id, parent_id, body, send_at, created_at, quotes, quoted_id)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        "INSERT INTO scheduled_messages (id, user_id, channel_id, parent_id, body, send_at, created_at, quotes, quoted_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
         params![
+            id,
             new.user_id,
             new.channel_id,
             new.parent_id,
@@ -2443,7 +2446,7 @@ pub fn add_scheduled(conn: &Connection, new: &NewScheduled<'_>, now: i64) -> App
             quoted_id
         ],
     )?;
-    Ok(conn.last_insert_rowid())
+    Ok(id)
 }
 
 const SCHEDULED_SELECT: &str =

@@ -21,17 +21,66 @@ use crate::{
     realtime, store,
 };
 
-/// Applies a batch from `from` in order. Returns what went wrong with each
-/// event that didn't apply; the rest did.
-pub async fn receive(state: &AppState, from: &Instance, batch: Batch) -> Vec<String> {
-    let mut problems = Vec::new();
-    for event in batch.events {
-        if let Err(problem) = apply(state, from, event).await {
-            tracing::warn!(server = %from.handle, %problem, "ignored an event from another server");
-            problems.push(problem);
+/// How often an event that this server fails to store is asked for again.
+/// The other server waits longer each time, up to an hour, so this covers
+/// most of a day.
+const TRIES: u32 = 24;
+
+/// Why an event didn't apply.
+#[derive(Debug)]
+pub enum Problem {
+    /// The event is wrong, and would be again.
+    Refused(String),
+    /// A fault on this server, such as a full disk, that may pass.
+    Fault(String),
+}
+
+impl std::fmt::Display for Problem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Refused(problem) | Self::Fault(problem) => f.write_str(problem),
         }
     }
-    problems
+}
+
+impl From<&str> for Problem {
+    fn from(problem: &str) -> Self {
+        Self::Refused(problem.to_owned())
+    }
+}
+
+/// Applies a batch from `from` in order. Returns what was wrong with each
+/// event that was refused; the rest applied.
+///
+/// # Errors
+///
+/// Stops at an event this server failed to store, so the other server sends
+/// the batch again. What came before it is recognised then.
+pub async fn receive(
+    state: &AppState,
+    from: &Instance,
+    batch: Batch,
+) -> Result<Vec<String>, String> {
+    let mut problems = Vec::new();
+    for event in batch.events {
+        match apply(state, from, event).await {
+            Ok(()) => {}
+            Err(Problem::Refused(problem)) => {
+                tracing::warn!(server = %from.handle, %problem, "ignored an event from another server");
+                problems.push(problem);
+            }
+            Err(Problem::Fault(problem)) => {
+                if state.federation.failed_again(from.id) < TRIES {
+                    tracing::warn!(server = %from.handle, %problem, "could not store an event from another server; it will be sent again");
+                    return Err(problem);
+                }
+                tracing::error!(server = %from.handle, %problem, "gave up on an event from another server");
+                problems.push(problem);
+            }
+        }
+        state.federation.recovered(from.id);
+    }
+    Ok(problems)
 }
 
 /// This server as events name it, owned so it can move into closures.
@@ -50,7 +99,7 @@ impl Here {
     }
 }
 
-fn here(state: &AppState) -> Result<Here, String> {
+fn here(state: &AppState) -> Result<Here, Problem> {
     Ok(Here {
         handle: state
             .federation
@@ -64,12 +113,11 @@ fn here(state: &AppState) -> Result<Here, String> {
     })
 }
 
-#[expect(
-    clippy::needless_pass_by_value,
-    reason = "used as map_err(failed), which passes the error by value"
-)]
-fn failed(error: AppError) -> String {
-    error.to_string()
+fn failed(error: AppError) -> Problem {
+    match error {
+        AppError::Internal(problem) => Problem::Fault(problem),
+        error => Problem::Refused(error.to_string()),
+    }
 }
 
 /// The channel an event names: its id on the server that hosts it, and
@@ -80,7 +128,7 @@ struct Named {
     host: Option<String>,
 }
 
-async fn apply(state: &AppState, from: &Instance, sent: Sent) -> Result<(), String> {
+async fn apply(state: &AppState, from: &Instance, sent: Sent) -> Result<(), Problem> {
     let Sent { event, host } = sent;
     let named = |id| Named {
         id,
@@ -231,7 +279,7 @@ async fn open_direct(
     channel: i64,
     starter: Person,
     to: i64,
-) -> Result<(), String> {
+) -> Result<(), Problem> {
     let here = here(state)?;
     let from = from.clone();
     let now = now_ms();
@@ -303,7 +351,7 @@ async fn accepted(
     from: &Instance,
     channel: i64,
     copy: i64,
-) -> Result<(), String> {
+) -> Result<(), Problem> {
     let here = here(state)?;
     let from_id = from.id;
     let now = now_ms();
@@ -345,7 +393,7 @@ async fn accepted(
 }
 
 /// The channel isn't shared with `from` any more, either way round.
-async fn ended(state: &AppState, from: &Instance, channel: Named) -> Result<(), String> {
+async fn ended(state: &AppState, from: &Instance, channel: Named) -> Result<(), Problem> {
     let here = here(state)?;
     let from = from.clone();
     let now = now_ms();
@@ -497,7 +545,7 @@ fn place(
     })))
 }
 
-async fn message(state: &AppState, from: &Instance, incoming: Incoming) -> Result<(), String> {
+async fn message(state: &AppState, from: &Instance, incoming: Incoming) -> Result<(), Problem> {
     let here = here(state)?;
     let now = now_ms();
     let (checked, incoming) = {
@@ -524,7 +572,7 @@ async fn message(state: &AppState, from: &Instance, incoming: Incoming) -> Resul
             name: bot.chars().take(80).collect(),
             icon: None,
         },
-        (None, None) => return Err("the message has no author".to_owned()),
+        (None, None) => return Err("the message has no author".into()),
     };
     let body: String = localize(&incoming.body, &from.handle, &here.handle)
         .chars()
@@ -551,10 +599,10 @@ async fn message(state: &AppState, from: &Instance, incoming: Incoming) -> Resul
             client_nonce: None,
             quote: placed.quote.map(Answering::Earlier),
         },
-        Some(Origin {
+        Origin {
             instance_id: from.id,
             uid: incoming.uid,
-        }),
+        },
     )
     .await
     .map_err(failed)?;
@@ -651,7 +699,7 @@ async fn change(
     channel: Named,
     uid: &str,
     change: Change,
-) -> Result<(), String> {
+) -> Result<(), Problem> {
     let here = here(state)?;
     let (from_owned, uid) = (from.clone(), uid.to_owned());
     let deleting = matches!(change, Change::Delete);
@@ -699,7 +747,7 @@ async fn reaction(
     channel: Named,
     uid: &str,
     reacted: Reacted,
-) -> Result<(), String> {
+) -> Result<(), Problem> {
     let Reacted {
         person,
         emoji,
@@ -740,7 +788,7 @@ async fn membership(
     channel: Named,
     person: &Person,
     joined: bool,
-) -> Result<(), String> {
+) -> Result<(), Problem> {
     let here = here(state)?;
     let (from_owned, person) = (from.clone(), person.clone());
     let now = now_ms();
@@ -785,7 +833,7 @@ pub async fn typing(
     state: &AppState,
     from: &Instance,
     notice: typing::Notice,
-) -> Result<(), String> {
+) -> Result<(), Problem> {
     let here = here(state)?;
     let checked = {
         let (from, here, notice) = (from.clone(), here.clone(), notice.clone());

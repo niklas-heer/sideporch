@@ -1134,3 +1134,65 @@ async fn an_answer_in_an_old_thread_reaches_a_server_that_joined_later() {
         .unwrap();
     assert_eq!(copies, 1);
 }
+
+/// Makes storing messages that contain `broken` fail on `server`, as on a
+/// full disk, until the trigger is dropped.
+fn break_messages(server: &Server) {
+    database(server)
+        .execute_batch(
+            "CREATE TRIGGER broken BEFORE INSERT ON messages WHEN new.body LIKE '%broken%'
+             BEGIN SELECT RAISE(ABORT, 'the disk is full'); END;",
+        )
+        .unwrap();
+}
+
+fn repair(server: &Server) {
+    database(server)
+        .execute_batch("DROP TRIGGER broken; UPDATE federation_outbox SET next_at = 0;")
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_fault_on_either_side_loses_no_message() {
+    let (a, b) = (start_federated().await, start_federated().await);
+    let (ada, bo) = (admin(&a).await, admin(&b).await);
+    connect(&ada, &bo, &b).await;
+    let garden = channel(&ada, "garden", false).await;
+    let copy = share(&ada, &bo, garden).await;
+    outbox_drained(&a).await;
+
+    // The other server can't store it: it waits here, and what follows it.
+    break_messages(&b);
+    ada.send(garden, "first the broken pot", None).await;
+    ada.send(garden, "then the weeds", None).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(outbox_len(&a), 2);
+    repair(&b);
+    database(&a)
+        .execute("UPDATE federation_outbox SET next_at = 0", [])
+        .unwrap();
+    let page = bo
+        .wait_for(&format!("/c/{copy}"), "first the broken pot")
+        .await;
+    assert!(!page.contains("weeds") || page.find("pot") < page.find("weeds"));
+    outbox_drained(&a).await;
+
+    // This server can't queue it: the message isn't posted either, and the
+    // writer hears about it.
+    database(&a)
+        .execute_batch(
+            "CREATE TRIGGER broken BEFORE INSERT ON federation_outbox
+             BEGIN SELECT RAISE(ABORT, 'the disk is full'); END;",
+        )
+        .unwrap();
+    let status = ada.send(garden, "only here", None).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(
+        !ada.page(&format!("/c/{garden}"))
+            .await
+            .contains("only here")
+    );
+    repair(&a);
+    ada.send(garden, "on both", None).await;
+    bo.wait_for(&format!("/c/{copy}"), "on both").await;
+}

@@ -170,30 +170,39 @@ pub async fn tell(
     ) else {
         return Ok(());
     };
-    let now = now_ms();
     let queued = state
         .db
         .call(move |conn| {
-            let targets = targets(conn, channel_id, from)?;
-            if targets.is_empty() {
-                return Ok(false);
-            }
             let own = Own {
                 handle: &handle,
                 url: &url,
             };
-            for target in targets {
-                for event in make(conn, &own, target)? {
-                    data::enqueue(conn, target.instance_id, target.host(&own), event, now)?;
-                }
-            }
-            Ok(true)
+            enqueue(conn, &own, channel_id, from, make)
         })
         .await?;
     if queued {
         state.federation.wake.notify_one();
     }
     Ok(())
+}
+
+/// Queues `make(target)` for every server that should hear about something
+/// in `channel_id`. Returns whether there are any.
+fn enqueue(
+    conn: &Connection,
+    own: &Own<'_>,
+    channel_id: i64,
+    from: Option<i64>,
+    make: impl Fn(&Connection, &Own<'_>, Target) -> AppResult<Vec<Event>>,
+) -> AppResult<bool> {
+    let now = now_ms();
+    let targets = targets(conn, channel_id, from)?;
+    for target in &targets {
+        for event in make(conn, own, *target)? {
+            data::enqueue(conn, target.instance_id, target.host(own), event, now)?;
+        }
+    }
+    Ok(!targets.is_empty())
 }
 
 /// The message a reply answers, if the guest it goes to may not have it. A
@@ -223,22 +232,23 @@ fn missing_root(
         }))
 }
 
-/// After a message was posted in a channel, here or on `from`.
-pub async fn posted(state: &AppState, message: &Message, from: Option<i64>) {
-    let message = message.clone();
-    let channel_id = message.channel_id;
-    if let Err(error) = tell(state, channel_id, from, move |conn, own, target| {
+/// Queues a message posted here or on `from` for the other servers in its
+/// channel. In the transaction that stores the message, so no message is
+/// posted here that they never hear of. Returns whether there are any.
+pub fn posted(
+    conn: &Connection,
+    own: &Own<'_>,
+    message: &Message,
+    from: Option<i64>,
+) -> AppResult<bool> {
+    enqueue(conn, own, message.channel_id, from, |conn, own, target| {
         let mut events = Vec::new();
-        if let Some(root) = missing_root(conn, &message, target)? {
+        if let Some(root) = missing_root(conn, message, target)? {
             events.push(message_event(conn, own, &root, target.channel)?);
         }
-        events.push(message_event(conn, own, &message, target.channel)?);
+        events.push(message_event(conn, own, message, target.channel)?);
         Ok(events)
     })
-    .await
-    {
-        tracing::warn!(%error, "could not pass a message on to other servers");
-    }
 }
 
 /// After a message was edited or deleted, here or on `from`. A deleted

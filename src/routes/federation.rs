@@ -315,7 +315,13 @@ async fn inbox(
         ));
     }
     // Events that don't apply are dropped; sending them again wouldn't help.
-    let problems = federation::inbound::receive(&state, &instance, batch).await;
+    // After a fault here it does.
+    let Ok(problems) = federation::inbound::receive(&state, &instance, batch).await else {
+        return Ok(refused(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "the events could not be stored; send them again later",
+        ));
+    };
     Ok(Json(serde_json::json!({ "problems": problems })).into_response())
 }
 
