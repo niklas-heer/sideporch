@@ -104,6 +104,7 @@
   if (search) {
     const input = document.getElementById("search-input");
     const results = document.getElementById("search-results");
+    const suggestions = [...results.children];
     let pagefind;
     let run = 0;
     const load = async () => (pagefind ??= await import(search.dataset.pagefind));
@@ -161,7 +162,7 @@
       const mine = ++run;
       const query = input.value.trim();
       if (!query) {
-        results.replaceChildren();
+        results.replaceChildren(...suggestions);
         return;
       }
       try {

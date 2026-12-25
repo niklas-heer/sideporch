@@ -1,13 +1,14 @@
 {% extends "base.html" %}
-{% block title %}Not found · Sideporch{% endblock %}
+{% block title %}Page not found · Sideporch{% endblock %}
 {% block content %}
 <main class="lost" id="content" tabindex="-1">
-  <h1>This page isn't on the porch</h1>
-  <p>It may have moved when the documentation came to this site. Try searching, or start from one of these:</p>
-  <p class="lost-links">
-    <a href="{{ get_url(path='/') }}">Home</a>
-    <a href="{{ get_url(path='@/docs/_index.md') }}">Documentation</a>
-    <button type="button" class="nav-search" data-search-open hidden>Search</button>
-  </p>
+  <p class="label">Error 404</p>
+  <h1>Page not found</h1>
+  <p>Check the address or look for the page in the documentation.</p>
+  <div class="cta">
+    <a class="button primary" href="{{ get_url(path='@/docs/_index.md') }}">Browse docs</a>
+    <button type="button" class="button" data-search-open hidden>Search docs</button>
+  </div>
+  <a href="{{ get_url(path='@/_index.md') }}">Back to Sideporch</a>
 </main>
 {% endblock %}

@@ -30,8 +30,8 @@ To look at a build with a plain static server, give it the address:
   `{% <note kind="tip"> %}…{% </note> %}` (`kind` is `info`, `tip` or `warning`),
   and diagrams in Mermaid's language: `{% <diagram caption="…"> %}…{% </diagram> %}`
   (no blank lines inside). The landing page uses `product_shot`, which can swap
-  in a close-up on phones. `partials/hills.html` and `partials/boards.html` are
-  the scene behind the sample chat. `site.js` draws the diagrams with the Mermaid build
+  in a close-up on phones. `partials/garden.html` draws the birds and branches
+  around the channel. `site.js` draws the diagrams with the Mermaid build
   Sideporch ships; `vendor.sh` unpacks it into `static/vendor/` before each
   build and preview.
 - `static/`: the stylesheet, `chat.js` (the sample chat), `site.js` (copy buttons,
@@ -41,12 +41,13 @@ To look at a build with a plain static server, give it the address:
   updates it). The README uses them too.
   `header.webp` and `header-dark.webp` are the README's header, and `og.png`
   is the 1200×630 picture link previews show. All three come from
-  `scripts/pictures.html`, which reuses this site's stylesheet, the porch and a
-  close-up from the screenshots. `mise run pictures` remakes them, and
-  `mise run screenshots` does so at its end.
+  `scripts/pictures.html`, which uses the site's stylesheet and garden illustration.
+  Run `mise run pictures` to remake them. The screenshots task also runs it.
 
-The colours at the top of `static/style.css` are the default theme's, from
-`src/themes.rs`. Change both together.
+The site defines its own light and dark colours in `static/style.css`.
+It serves [Fraunces](static/fonts/fraunces-license.txt) for headings and
+[Atkinson Hyperlegible Next](static/fonts/OFL.txt) for body text.
+Both use the SIL Open Font License.
 
 ## Sample chat and daily totals
 

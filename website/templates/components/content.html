@@ -61,8 +61,8 @@
 <source media="(max-width: 40rem)" srcset="{{ get_url(path=dir ~ small ~ '.webp') }}" width="{{ m.width }}" height="{{ m.height }}">
 {%- endif %}
 {%- if dark %}<source media="(prefers-color-scheme: dark)" srcset="{{ get_url(path=dir ~ name ~ '-dark.webp') }}">{% endif -%}
-<img src="{{ src }}" alt="{{ alt }}" width="{{ meta.width }}" height="{{ meta.height }}" loading="lazy" decoding="async"></picture>
+<img src="{{ src }}" alt="{{ alt }}" width="{{ meta.width }}" height="{{ meta.height }}" fetchpriority="high" decoding="async"></picture>
 {%- if zoom %}</a>{% endif -%}
-{%- if caption %}<figcaption>{{ caption }}</figcaption>{% endif -%}
+{%- if caption %}<figcaption>{{ caption }} <span class="shot-version">Sideporch {{ screenshots.version }}</span></figcaption>{% endif -%}
 </figure>
 {% endcomponent product_shot %}

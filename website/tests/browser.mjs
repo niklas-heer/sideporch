@@ -90,8 +90,17 @@ async function keyboard(browser) {
   assert.equal(await thread.locator("li").count(), 2);
   assert.ok(await page.locator("#vote").isDisabled());
   await page.keyboard.press("/");
-  await page.locator("#search-input").fill("polls");
-  await page.locator("#search-results a").first().waitFor();
+  const input = page.locator("#search-input");
+  await keys("ArrowDown");
+  assert.equal(await page.locator(":focus").innerText(), "Install Sideporch");
+  await keys("ArrowUp");
+  assert.ok(await input.evaluate(el => el === document.activeElement));
+  await input.fill("polls");
+  await page.locator("#search-results a strong").first().waitFor();
+  assert.match(await page.locator("#search-results a").first().innerText(), /polls/i);
+  await accessibility(page);
+  await input.fill("");
+  assert.equal(await page.locator("#search-results a").first().innerText(), "Install Sideporch");
   await keys("Escape");
   await finish();
 }
@@ -135,7 +144,7 @@ async function layouts(browser) {
   await finish();
   // 1280 pixels at 200% zoom, and the docs with their menu, tables and code.
   for (const path of ["/", "/docs/", "/docs/using/polls/", "/docs/integrations/automations/api/", "/404.html"]) {
-    for (const [width, colorScheme] of [[640, "light"], [390, "dark"], [1440, "light"]]) {
+    for (const [width, colorScheme] of [[320, "light"], [640, "light"], [390, "dark"], [1440, "light"]]) {
       const { page, finish } = await open(browser, { viewport: { width, height: 450 }, colorScheme });
       await page.goto(origin + path);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${path} at ${width}px`);
@@ -146,6 +155,10 @@ async function layouts(browser) {
   const fallback = await open(browser, { javaScriptEnabled: false });
   assert.ok(await fallback.page.locator("noscript").isVisible());
   assert.ok(await fallback.page.locator(".cta a").last().isVisible());
+  assert.ok(await fallback.page.locator("#install code").first().isVisible());
+  assert.ok(!await fallback.page.locator("[data-copy]").first().isVisible());
+  await fallback.page.goto(origin + "/docs/using/polls/");
+  assert.ok(await fallback.page.locator(".prose h1").isVisible());
   await fallback.finish();
 }
 

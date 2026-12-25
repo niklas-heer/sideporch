@@ -8,8 +8,8 @@
   {%- if doc is defined %}{% set doc_title = doc.title %}{% set doc_url = doc.permalink %}{% if doc.description %}{% set doc_description = doc.description %}{% endif %}{% endif %}
   <title>{% block title %}{{ doc_title }}{% endblock %}</title>
   <meta name="description" content="{{ doc_description }}">
-  <meta name="theme-color" content="#1F3A3B" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#0E1719" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#fffaf0" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#10292c" media="(prefers-color-scheme: dark)">
   <link rel="icon" href="{{ get_url(path='logo.svg') }}" type="image/svg+xml">
   {%- if doc is defined %}
   <link rel="canonical" href="{{ doc_url | safe }}">
@@ -24,7 +24,7 @@
   <meta property="og:image" content="{{ get_url(path='og.png') }}">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="Sideporch: team chat on your own server, with no bill per person. A chat window with a ranked poll stands on a porch at dusk.">
+  <meta property="og:image:alt" content="Sideporch. Team chat on your own server. Two birds chat across a garden.">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Sideporch">
   <meta name="twitter:card" content="summary_large_image">
@@ -49,7 +49,12 @@
       <input type="search" id="search-input" placeholder="Search the docs" autocomplete="off" spellcheck="false" aria-label="Search the docs" aria-controls="search-results">
       <button type="submit" class="search-close" aria-label="Close search">Esc</button>
     </form>
-    <ol id="search-results" class="search-results" aria-live="polite"></ol>
+    <ol id="search-results" class="search-results" aria-live="polite">
+      <li><a href="{{ get_url(path='@/docs/get-started/install.md') }}">Install Sideporch</a></li>
+      <li><a href="{{ get_url(path='@/docs/community/connect/move-from-slack.md') }}">Move from Slack</a></li>
+      <li><a href="{{ get_url(path='@/docs/using/phones.md') }}">Set up phone notifications</a></li>
+      <li><a href="{{ get_url(path='@/docs/integrations/automations/_index.md') }}">Write an automation</a></li>
+    </ol>
   </dialog>
 
   <dialog class="viewer" id="viewer" aria-label="Screenshot">
@@ -63,12 +68,14 @@
   <div class="ground">
     {% block closing %}{% endblock %}
     <footer>
-      <p class="brand"><img src="{{ get_url(path='logo.svg') }}" alt="" width="30" height="30">Sideporch</p>
+      <a class="brand" href="{{ get_url(path='@/_index.md') }}"><img src="{{ get_url(path='logo.svg') }}" alt="" width="30" height="30">Sideporch</a>
       <ul>
         <li><a href="{{ get_url(path='@/docs/_index.md') }}">Documentation</a></li>
+        <li><a href="{{ config.extra.demo }}">Live demo</a></li>
         <li><a href="{{ config.extra.repo }}">Source on GitHub</a></li>
         <li><a href="{{ config.extra.repo }}/releases">Releases</a></li>
         <li><a href="{{ config.extra.repo }}/issues">Issues</a></li>
+        <li><a href="https://nheer.io/?v=1">More projects</a></li>
       </ul>
       <div class="small">
         <p>Free software under the MIT license.</p>

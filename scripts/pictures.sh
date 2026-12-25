@@ -1,7 +1,7 @@
 #!/bin/sh
 # Remakes the README's header (light and dark) and the picture link previews
-# show, from scripts/pictures.html, the website's stylesheet and the newest
-# close-up of a channel. mise run screenshots does this too, at its end.
+# show, from scripts/pictures.html, the website's stylesheet and the
+# garden illustration. mise run screenshots does this too, at its end.
 #
 # Needs node, cwebp (brew install webp) or ImageMagick's magick, and a
 # Chromium: CHROME, or the headless shell Playwright installs.

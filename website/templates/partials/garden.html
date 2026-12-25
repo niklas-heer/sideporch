@@ -1,0 +1,101 @@
+{# The same drawing frames the channel, the README and link previews.
+   The two branches move closer together on small screens. #}
+<svg class="garden" viewBox="0 0 1600 680" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
+  <defs>
+    <path id="leaf" d="M0 0Q-39-22-9-83Q24-57 0 0"/>
+    <g id="sprig">
+      <path d="M0 0Q12-74-35-144" fill="none" stroke="currentColor" stroke-width="4"/>
+      <g fill="currentColor">
+        <use href="#leaf" transform="translate(0 -14) rotate(-52)"/>
+        <use href="#leaf" transform="translate(0 -43) rotate(44) scale(.93)"/>
+        <use href="#leaf" transform="translate(-9 -75) rotate(-54) scale(.87)"/>
+        <use href="#leaf" transform="translate(-17 -106) rotate(27) scale(.7)"/>
+        <use href="#leaf" transform="translate(-29 -134) rotate(-34) scale(.8)"/>
+      </g>
+    </g>
+    <g id="flower">
+      <path fill="currentColor" d="M-5-7C-19-33 16-33 6-7C25-29 36 4 9 2C36 15 7 32 3 9C-2 34-28 17-9 4C-34 7-26-26-5-7"/>
+      <circle r="5" fill="#ffbf43"/>
+    </g>
+    <g id="berries">
+      <path d="M0 0Q-9-45 19-93M-1-31L-30-63M1-54L40-66" fill="none" stroke="currentColor" stroke-width="4"/>
+      <g fill="#f87946"><circle cx="19" cy="-93" r="10"/><circle cx="-30" cy="-63" r="9"/><circle cx="40" cy="-66" r="8"/></g>
+    </g>
+    <g id="bird">
+      <path d="M-9-32L-14-1l-11 3M19-28L13 0l11 1" stroke="#382d29" stroke-width="5" fill="none" stroke-linecap="round"/>
+      <path d="M-54-80L-157-5Q-139 6-110-7L-134 18Q-99 20-40-45" fill="var(--feather)"/>
+      <path d="M48-119L92-126L65-108L89-99L52-96" fill="#ed8537"/>
+      <path d="M-111-53C-53-71-49-151 14-151C64-151 78-110 65-69Q47-11-8-16Q-58-18-111-53" fill="currentColor"/>
+      <path d="M-46-27C-2-26 7-70 22-97Q37-119 68-103C72-63 49-13-5-16Q-26-17-46-27" fill="var(--bib)"/>
+      <path d="M-12-80Q-26-23-105-50C-71-65-57-121-12-91Z" fill="var(--feather)"/>
+      <path d="M-37-79L-46-70M-53-80L-60-72M-27-68L-35-61M-66-65L-75-59M-50-61L-56-56" stroke="currentColor" stroke-width="5" stroke-linecap="round" fill="none"/>
+      <circle cx="34" cy="-120" r="11" fill="#fff9de"/><circle cx="36" cy="-120" r="7" fill="#152e31"/>
+      <circle cx="38" cy="-123" r="2" fill="white"/>
+      <ellipse cx="22" cy="-101" rx="10" ry="6" fill="#f47b45"/>
+    </g>
+    <g id="branch">
+      <use href="#sprig" color="var(--sage)" transform="translate(51 480) rotate(3) scale(1.45)"/>
+      <use href="#sprig" color="var(--fern)" transform="translate(65 410) rotate(-32) scale(1.25)"/>
+      <path fill="var(--wood)" d="M-50 434Q35 402 193 390Q291 384 360 359Q308 397 183 406Q53 422-50 479"/>
+      <use href="#sprig" color="var(--fern)" transform="translate(293 384) rotate(81) scale(.8)"/>
+      <use href="#sprig" color="var(--jade)" transform="translate(326 375) rotate(144) scale(.82)"/>
+      <use href="#berries" color="var(--wood)" transform="translate(353 365) rotate(61) scale(.8)"/>
+      <use href="#leaf" fill="var(--jade)" transform="translate(142 405) rotate(225)"/>
+      <use href="#leaf" fill="var(--fern)" transform="translate(171 403) rotate(161) scale(.8)"/>
+      <use href="#flower" color="#fffbda" transform="translate(76 379) rotate(23)"/>
+      <use href="#flower" color="#fffbda" transform="translate(107 410) scale(.65)"/>
+    </g>
+    <g id="hedge">
+      <path fill="var(--fern)" d="M0 473Q74 455 89 536Q175 497 190 598Q255 526 315 621Q410 579 513 680H0"/>
+      <use href="#sprig" color="var(--sage)" transform="translate(128 688) rotate(40) scale(1.35)"/>
+      <use href="#sprig" color="var(--jade)" transform="translate(117 689) rotate(-13) scale(1.18)"/>
+      <use href="#sprig" color="var(--wood)" transform="translate(33 708) rotate(-5) scale(.94)"/>
+      <use href="#sprig" color="var(--wood)" transform="translate(214 705) rotate(63) scale(1.4)"/>
+      <use href="#berries" color="var(--wood)" transform="translate(181 661) rotate(17)"/>
+      <use href="#flower" color="#ffeda4" transform="translate(55 543) scale(.85)"/>
+      <use href="#flower" color="#fff4e0" transform="translate(101 605) scale(1.1)"/>
+      <use href="#flower" color="#fff4e0" transform="translate(38 581) scale(.5)"/>
+    </g>
+    <path id="star" d="M0-15Q2-2 12 0Q2 2 0 15Q-2 2-12 0Q-2-2 0-15"/>
+    <g id="house">
+      <path d="M0 0V-45L30-70H91V0" fill="#f4975c"/><path d="M0 0V-45L30-70L60-45V0" fill="#ffe1a3"/>
+      <path d="M-7-42L29-76H88L119-42H60L29-67L2-42" fill="var(--wood)"/>
+      <path d="M18 0V-34H39V0M68-31H81V-15H68" fill="var(--wood)"/>
+      <path d="M19-32H38V-21H19M69-30H80V-16H69" fill="#ffe870"/>
+    </g>
+  </defs>
+  <g fill="var(--cloud)">
+    <path d="M-40 176Q4 143 53 150C74 90 161 89 185 142Q238 120 281 175Z"/>
+    <path d="M1219 244Q1243 215 1288 222C1318 141 1407 158 1424 212Q1475 183 1508 245Z"/>
+    <path d="M378 253Q411 213 456 228Q473 201 502 248Z"/>
+  </g>
+  <g class="glints" fill="var(--glint)">
+    <use href="#star" x="271" y="106"/><use href="#star" x="409" y="160"/>
+    <use href="#star" x="81" y="247"/><use href="#star" x="1223" y="128"/>
+    <use href="#star" x="1508" y="179"/><use href="#star" x="1181" y="277"/>
+  </g>
+  <path fill="var(--far)" d="M0 536Q209 374 502 505T1042 496Q1338 343 1600 520V680H0"/>
+  <path fill="var(--near)" d="M0 526Q258 638 543 515T1027 551Q1219 656 1600 457V680H0"/>
+  <use href="#house" transform="translate(497 540) scale(.75)"/>
+  <use href="#house" transform="translate(969 574) scale(1.1)"/>
+  <path fill="var(--jade)" d="M0 570Q228 616 423 547T868 572Q1027 526 1262 595L1600 532V680H0"/>
+  <path fill="var(--fern)" d="M0 650Q325 505 711 630Q1249 511 1600 631V680H0"/>
+  <g class="left-bird">
+    <use href="#branch"/>
+    <use href="#bird" transform="translate(212 389) rotate(-4)" color="#279b92" style="--feather:#153e41;--bib:#ffce5c"/>
+    <g transform="translate(280 145) rotate(-8)">
+      <path fill="#ffc34c" d="M0 20Q0 0 20 0H82Q102 0 102 20V46Q102 66 82 66H38L12 87L16 65Q0 64 0 46Z"/>
+      <g fill="#223f39"><circle cx="30" cy="33" r="6"/><circle cx="51" cy="33" r="6"/><circle cx="72" cy="33" r="6"/></g>
+    </g>
+    <use href="#hedge"/>
+  </g>
+  <g class="right-bird">
+    <use href="#branch" transform="translate(1600 4) scale(-1 1)"/>
+    <use href="#bird" transform="translate(1386 393) scale(-.93 .93) rotate(6)" color="#ee7743" style="--feather:#a73c26;--bib:#fff0c7"/>
+    <g transform="translate(1232 153) rotate(7)">
+      <path fill="#19665c" d="M0 20Q0 0 20 0H70Q90 0 90 20V47Q90 67 74 67L77 87L50 67H20Q0 67 0 47Z"/>
+      <path fill="#ffcd5b" d="M45 25C27 3 5 35 45 53C85 35 63 3 45 25"/>
+    </g>
+    <use href="#hedge" transform="translate(1600 0) scale(-1 1)"/>
+  </g>
+</svg>

@@ -6,12 +6,8 @@ import { chromium } from "playwright-core";
 const out = process.argv[2];
 const root = new URL("../", import.meta.url);
 const read = (path) => readFileSync(new URL(path, root));
-const version = /^version = "(.+)"$/m.exec(read("website/data/screenshots.toml"))[1];
-const partial = (name) => read(`website/templates/partials/${name}.html`).toString().replace(/\{#[^]*?#\}/g, "");
-const html = read("scripts/pictures.html").toString()
-  .replaceAll("VERSION", version)
-  .replace("<!-- partials/hills.html -->", partial("hills"))
-  .replace("<!-- partials/boards.html -->", partial("boards"));
+const garden = read("website/templates/partials/garden.html").toString().replace(/\{#[^]*?#\}/g, "");
+const html = read("scripts/pictures.html").toString().replace("<!-- partials/garden.html -->", garden);
 
 const types = { css: "text/css", svg: "image/svg+xml", webp: "image/webp", woff2: "font/woff2" };
 const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : {});

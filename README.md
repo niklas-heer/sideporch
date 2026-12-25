@@ -1,7 +1,7 @@
 <h1 align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="website/static/header-dark.webp">
-  <img src="website/static/header.webp" width="100%" alt="Sideporch: team chat on your own server, with no bill per person. A chat window with a ranked poll stands on a porch at dusk.">
+  <img src="website/static/header.webp" width="100%" alt="Sideporch. Team chat on your own server. Two birds chat across a garden.">
 </picture>
 </h1>
 
