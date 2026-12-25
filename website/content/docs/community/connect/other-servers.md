@@ -41,6 +41,10 @@ Under **People**, select **Find someone** to search the connected servers by nam
 
 Admins decide per connected server whether people there may start direct conversations with people here: **People there may write to people here directly** under **Admin → Connections**.
 
+## Keep both servers up to date
+
+Upgrade both servers to 0.8.0 or later. Until then, if each server shares a channel with the other and the two channels happen to have the same number (the one in the address, `/c/12`), messages can end up in the wrong one of the two.
+
 ## Stop sharing or disconnect
 
 - **Stop sharing** in a channel's settings ends sharing with one server. On the other side, **Stop taking part** does the same. Both copies keep what was said so far.
