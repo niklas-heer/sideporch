@@ -1,0 +1,246 @@
+# What changed in each release, newest first, for people who use Sideporch.
+# The website shows it at /changelog/, and the app under What's new, so write
+# plain, short sentences and say where to find something. Text is inline
+# Markdown; link to pages on https://sideporch.app with their full address.
+#
+# version  as in Cargo.toml
+# date     the day of the release; leave it out until then
+# title    only for a release worth telling everyone about: the app then
+#          marks What's new until people have looked
+# lead     one or two sentences on the release
+# shot     a screenshot from static/img/<version>/, for the website
+# before   what to do before upgrading
+# new, fixed          for everyone
+# security, server    for whoever runs the server; the app shows them to admins
+
+[[release]]
+version = "0.8.1"
+lead = "What changed is now easy to find, here and in the app."
+new = [
+  "**What's new.** Open the menu under your name and choose **What's new** to read what changed in the version your server runs. After a larger update, a dot at your name points you there once.",
+]
+server = [
+  "Every release now has an entry in the [changelog](https://sideporch.app/changelog/), and **Admin → Updates** links to it.",
+]
+
+[[release]]
+version = "0.8.0"
+date = 2026-12-25
+title = "Quoted replies, videos, sounds and a fresh look"
+lead = "Four of the additions were requested on GitHub. Thanks for the clear reports!"
+shot = "channel"
+before = [
+  "If your server is [connected to another Sideporch server](https://sideporch.app/docs/community/connect/other-servers/), upgrade both. While one of them runs an older version, messages in two shared channels with the same number can still get mixed up.",
+]
+new = [
+  "**Reply with a quote.** Choose **Reply** on a message to [answer it right in the conversation](https://sideporch.app/docs/using/chatting/#reply-to-a-message). Selecting the quote takes you to the original. Threads work as before.",
+  "**Videos play in the conversation.** MP4, WebM and QuickTime, up to 25 MB.",
+  "**Sounds.** Hear new messages while Sideporch is open. Sounds are off until you [turn them on](https://sideporch.app/docs/using/phones/#sounds), and you choose which messages play one.",
+  "**Emoji while you write.** The smiley beside the message box opens the same picker as reactions.",
+  "**Notifications per channel.** In a channel's settings, choose every message, only mentions and your threads, or nothing.",
+  "**A calmer look.** The default theme is new, and every channel, thread and page has its own panel.",
+  "**Use it from the keyboard.** You can reach every message and its buttons without a mouse, and screen readers announce new messages.",
+  "**Automations in Morrow.** Write [automations](https://sideporch.app/docs/integrations/automations/morrow/) in Morrow as well as Lua.",
+]
+fixed = [
+  "What you write stays in the box until it is sent, also when the page reloads.",
+  "After a dropped connection you stay where you were, and what you missed appears.",
+  "Reading a thread no longer marks the whole channel as read.",
+  "A refused message says why it was refused.",
+  "Scheduled messages and reminders are kept until they arrive.",
+]
+security = [
+  "Links in emails are only built for an address the server knows is its own.",
+  "Signing out ends live updates and push notifications right away.",
+]
+server = [
+  "**Worth a look.** Admin → System shows what needs your attention.",
+  "Pages load faster on busy servers, and are sent compressed.",
+  "A backup is checked completely before it replaces anything, and an interrupted restore is undone.",
+  "Messages between connected servers no longer get lost when one of them has a problem.",
+  "People aren't locked out together behind a reverse proxy you haven't named in the settings.",
+  "The People page warns you when an invite link only works on your own computer.",
+]
+
+[[release]]
+version = "0.7.8"
+date = 2026-12-20
+lead = "Only the website changed. The program is the same as 0.7.7."
+
+[[release]]
+version = "0.7.7"
+date = 2026-12-16
+lead = "Only the website changed: you can try threads and ranked polls there without an account."
+
+[[release]]
+version = "0.7.6"
+date = 2026-12-16
+lead = "Only the build tools for Nix changed."
+
+[[release]]
+version = "0.7.5"
+date = 2026-12-16
+lead = "Only the build tools for Nix changed."
+
+[[release]]
+version = "0.7.4"
+date = 2026-12-16
+lead = "A security fix. Please upgrade if you run an older version."
+security = ["A crafted request can no longer crash the server."]
+
+[[release]]
+version = "0.7.3"
+date = 2026-12-06
+lead = "A security release with updated dependencies."
+security = ["17 dependencies with known security problems were updated."]
+
+[[release]]
+version = "0.7.2"
+date = 2026-12-05
+lead = "Security fixes, and safer updates and restarts."
+security = [
+  "Other accounts on the same machine can't read the data directory or its backups.",
+  "Slack exports are read with a newer ZIP library, and connections use a newer TLS library. Both fix known flaws.",
+]
+server = [
+  "Sideporch never replaces a program that pacman or the system installed.",
+  "The server stops even while an upload is stalled.",
+  "Two servers can't use the same data directory at once.",
+  "Sideporch can be [installed with pacman](https://sideporch.app/docs/get-started/install/) on Arch Linux and Omarchy.",
+]
+
+[[release]]
+version = "0.7.1"
+date = 2026-11-28
+lead = "Days in the conversation, and small fixes."
+new = ["**Days.** A line shows where each day starts."]
+fixed = [
+  "The end of a conversation stays in view when its last messages grow.",
+  "A message's buttons hide again once the pointer has left.",
+]
+server = [
+  "The Docker image starts on a new volume. Before, it could stop with “disk I/O error”.",
+  "Test runs of automations say how long they took.",
+]
+
+[[release]]
+version = "0.7.0"
+date = 2026-11-08
+title = "Groups, quiet hours and more ways to sign in"
+new = [
+  "**Group conversations** with up to nine people.",
+  "**Pauses and quiet hours** for [notifications](https://sideporch.app/docs/using/phones/).",
+  "**Follow a thread** without posting in it. Activity lists the threads you follow.",
+  "**Accounts with a passkey** and no password.",
+  "After a dropped connection, the page catches up and doesn't reload.",
+]
+fixed = [
+  "A message is stored once, however often your browser retries.",
+  "Replies you read live in an open thread count as read.",
+]
+security = [
+  "`sideporch reset-link --reset-sign-in` recovers an account whose passkey is lost, and shuts every other way in until a new password is set.",
+]
+server = [
+  "**Sign in with your own provider** through OpenID Connect, or through Cloudflare Access.",
+  "**An API for bots**, with tokens that can only do what you allow, and a permission for managing bots.",
+  "**An automation store.** Browse it, import from a web address, and hear about newer versions.",
+  "Automations can declare settings, which you fill in on their page.",
+  "Lock the setup page with a code you choose.",
+  "People on connected servers see each other typing.",
+]
+
+[[release]]
+version = "0.6.0"
+date = 2026-09-29
+title = "Statistics, and tools for open communities"
+new = [
+  "**Statistics:** messages per day, rankings and the busiest channels.",
+  "**Hover cards** show who someone is, with badges for admins and roles.",
+  "**Typing** is easier to notice, and shows on direct messages in the sidebar.",
+]
+fixed = ["Time-outs and bans show the date they end, and not only the time."]
+security = [
+  "Password guesses and sign-ups are limited per address, and a small puzzle keeps bots out.",
+]
+server = [
+  "Moderators can ban people, addresses and email domains. A message sent for the third time within ten minutes is refused.",
+  "Export automations with everything they need, and import them on another server after a preview.",
+  "A [demo mode](https://sideporch.app/docs/community/server/demo-mode/) that starts the server over every day.",
+]
+
+[[release]]
+version = "0.5.0"
+date = 2026-09-29
+title = "Connect with other servers"
+new = [
+  "**Shared channels.** [Connect two Sideporch servers](https://sideporch.app/docs/community/connect/other-servers/) to share channels and write to people there.",
+]
+server = [
+  "**Updates.** Admins hear about new releases and can install them from Admin → Updates. Sideporch only installs releases with a valid signature.",
+]
+
+[[release]]
+version = "0.4.1"
+date = 2026-09-29
+lead = "The documentation moved to sideporch.app."
+
+[[release]]
+version = "0.4.0"
+date = 2026-09-29
+title = "Phones, better search and ranked polls"
+new = [
+  "**On your phone.** Install Sideporch like an app, with notifications and sharing.",
+  "**Search** with filters, the best matches first, spelling correction and results while you type.",
+  "**Ranked polls** counted by instant runoff, and polls where you pick several.",
+  "**Read aloud and dictate**, with models that run on your own server.",
+  "**Sign in** with passkeys, authenticator apps or links by email.",
+  "Themes, and a menu for your account.",
+]
+server = [
+  "**For communities:** trust levels, roles, permissions, open sign-up and moderation.",
+  "Announcement channels, and limits on editing.",
+  "Upgrades keep a copy of the database first.",
+]
+
+[[release]]
+version = "0.3.0"
+date = 2026-09-28
+title = "The everyday chat features"
+new = [
+  "Edit, delete, pin and save messages.",
+  "Private channels, muting and a list of all channels.",
+  "Polls, GIFs, every emoji, link previews and profiles.",
+  "Activity, typing notices and keyboard shortcuts.",
+  "Reminders and scheduled messages.",
+]
+server = [
+  "Backups from the browser or on a schedule, and restoring them.",
+  "Import from Slack.",
+  "Outgoing webhooks, and buttons for automations.",
+]
+
+[[release]]
+version = "0.2.0"
+date = 2026-09-28
+lead = "Formatted messages, and automations that react to what happens."
+new = ["Format messages with Markdown, and draw diagrams with Mermaid."]
+server = [
+  "Automations react to events, run on a schedule, add commands and call other services.",
+  "Set up the first account in the browser.",
+]
+
+[[release]]
+version = "0.1.1"
+date = 2026-09-27
+lead = "A small fix."
+security = ["The link for setting up the first account stays out of shared logs."]
+
+[[release]]
+version = "0.1.0"
+date = 2026-09-27
+title = "The first release"
+new = [
+  "Channels, threads, reactions, custom emoji, files, search and push notifications.",
+]
+server = ["Incoming webhooks and automations in Lua, in one program."]
