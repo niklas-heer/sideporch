@@ -965,7 +965,7 @@ async fn a_server_can_quote_only_what_the_channel_holds() {
     let secret = channel(&bo, "secret", true).await;
     share_with_peer(&b, garden, peer, "guest", Some(55));
     bo.send(garden, "Tea at four", None).await;
-    bo.send(secret, "The safe opens with 1234", None).await;
+    bo.send(secret, "The safe opens with a heron", None).await;
     bo.send(garden, "In the thread", Some(id_of(&b, "Tea at four")))
         .await;
     let uid = |body: &str| format!("{}#{}", handle(&b), id_of(&b, body));
@@ -980,7 +980,7 @@ async fn a_server_can_quote_only_what_the_channel_holds() {
         ),
         (
             "Peek",
-            Some(json!({ "uid": uid("The safe opens with 1234") })),
+            Some(json!({ "uid": uid("The safe opens with a heron") })),
             "Original message isn't available here",
         ),
         (
@@ -1032,7 +1032,7 @@ async fn a_server_can_quote_only_what_the_channel_holds() {
     let page = format!("/c/{garden}");
     for (body, _, shown) in &cases {
         let message = message_saying(&b, &bo, &page, body).await;
-        assert!(!message.contains("1234"), "{message}");
+        assert!(!message.contains("heron"), "{message}");
         if shown.is_empty() {
             assert!(!message.contains("Original message"), "{message}");
             assert!(!message.contains("data-quote="), "{message}");
