@@ -2,6 +2,6 @@
 # tries the newest build of main first. Fly mounts its volume at /data
 # owned by root, and the image has no shell to change that, so the program
 # runs as root here, inside Fly's single-purpose virtual machine.
-ARG VERSION=0.8.1
+ARG VERSION=0.8.2
 FROM ghcr.io/niklas-heer/sideporch:${VERSION}
 USER root
