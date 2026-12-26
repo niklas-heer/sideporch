@@ -337,17 +337,22 @@
     });
   }
 
+  // Keep the version list beside the notes when there is room.
+  const versions = document.querySelector(".release-index details");
+  if (versions && matchMedia("(min-width: 52.01rem)").matches) versions.open = true;
+
   // "On this page" marks the section being read.
   const toc = document.querySelector(".toc");
   if (toc) {
     const links = new Map([...toc.querySelectorAll("a")].map((a) => [decodeURIComponent(a.hash.slice(1)), a]));
     const headings = [...links.keys()].map((id) => document.getElementById(id)).filter(Boolean);
     const mark = () => {
-      // The last heading above the upper third of the screen, or the last
-      // one when the page can't scroll further.
+      // Several short releases can fit in the top third of the screen.
+      // Keep the one we jumped to marked until it scrolls out of view.
+      const threshold = versions ? 48 : innerHeight / 3;
       let current = headings[0];
       for (const heading of headings) {
-        if (heading.getBoundingClientRect().top < innerHeight / 3) current = heading;
+        if (heading.getBoundingClientRect().top < threshold) current = heading;
       }
       if (innerHeight + scrollY >= document.documentElement.scrollHeight - 2) current = headings.at(-1);
       for (const a of links.values()) a.removeAttribute("aria-current");

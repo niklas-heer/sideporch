@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { chromium, webkit } from "playwright";
 import axe from "axe-core";
 
@@ -143,7 +144,7 @@ async function layouts(browser) {
   }
   await finish();
   // 1280 pixels at 200% zoom, and the docs with their menu, tables and code.
-  for (const path of ["/", "/docs/", "/docs/using/polls/", "/docs/integrations/automations/api/", "/404.html"]) {
+  for (const path of ["/", "/changelog/", "/docs/", "/docs/using/polls/", "/docs/integrations/automations/api/", "/404.html"]) {
     for (const [width, colorScheme] of [[320, "light"], [640, "light"], [390, "dark"], [1440, "light"]]) {
       const { page, finish } = await open(browser, { viewport: { width, height: 450 }, colorScheme });
       await page.goto(origin + path);
@@ -159,7 +160,36 @@ async function layouts(browser) {
   assert.ok(!await fallback.page.locator("[data-copy]").first().isVisible());
   await fallback.page.goto(origin + "/docs/using/polls/");
   assert.ok(await fallback.page.locator(".prose h1").isVisible());
+  await fallback.page.goto(origin + "/changelog/");
+  await fallback.page.locator(".release-index summary").click();
+  await fallback.page.locator('.release-index a[href="#v0.8.0"]').click();
+  assert.equal(await fallback.page.locator(":target").getAttribute("id"), "v0.8.0");
+  assert.ok(await fallback.page.getByRole("heading", { name: "Before you upgrade" }).first().isVisible());
   await fallback.finish();
+}
+
+async function changelog(browser) {
+  const { page, finish } = await open(browser);
+  await page.locator('.bar a[href$="/changelog/"]').click();
+  assert.equal(page.url(), origin + "/changelog/");
+  if (!live) {
+    // The app can show a draft. The website must only list dated releases.
+    const source = await readFile(new URL("../data/changelog.toml", import.meta.url), "utf8");
+    const published = source.split(/^\[\[release\]\]/m).slice(1)
+      .filter(entry => /^date\s*=/m.test(entry))
+      .map(entry => "v" + entry.match(/^version\s*=\s*"([^"]+)"/m)[1]);
+    assert.deepEqual(await page.locator("article h2").evaluateAll(nodes => nodes.map(n => n.id)), published);
+    assert.deepEqual(await page.locator(".release-index a").evaluateAll(nodes => nodes.map(n => n.hash.slice(1))), published);
+    assert.equal(await page.locator("article:has(.latest) h2").innerText(), published[0]);
+    assert.equal(await page.locator("article:not(:first-child) .shot").count(), 0);
+  }
+  await page.locator('h2 a[href="#v0.7.8"]').press("Enter");
+  await page.waitForURL(origin + "/changelog/#v0.7.8");
+  assert.equal(await page.locator(":target").innerText(), "v0.7.8");
+  await page.keyboard.press("/");
+  await page.locator("#search-input").fill("changelog");
+  await page.locator('#search-results a[href*="/changelog/"]').first().waitFor();
+  await finish();
 }
 
 async function privacy(browser) {
@@ -206,6 +236,7 @@ for (const engine of [chromium, webkit]) {
     if (engine === chromium) {
       await keyboard(browser);
       await layouts(browser);
+      await changelog(browser);
       if (!live) await privacy(browser);
     }
     await touch(browser);

@@ -46,6 +46,8 @@ body = """
 {%- endfor %}
 {% endfor %}
 {% if version %}
+The [changelog](https://sideporch.app/changelog/#{{ version }}) tells the short version.
+
 ### Install or upgrade
 
 `brew upgrade sideporch`, `docker pull ghcr.io/niklas-heer/sideporch:{{ version | trim_start_matches(pat="v") }}`, \

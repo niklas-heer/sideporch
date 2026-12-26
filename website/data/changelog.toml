@@ -14,14 +14,20 @@
 # security, server    for whoever runs the server; the app shows them to admins
 
 [[release]]
-version = "0.8.1"
-lead = "What changed is now easy to find, here and in the app."
+version = "0.8.2"
+date = 2026-12-26
+lead = "What changed is now easy to find, on the website and in the app."
 new = [
   "**What's new.** Open the menu under your name and choose **What's new** to read what changed in the version your server runs. After a larger update, a dot at your name points you there once.",
 ]
 server = [
-  "Every release now has an entry in the [changelog](https://sideporch.app/changelog/), and **Admin → Updates** links to it.",
+  "**Admin → Updates** links to what changed in each new release.",
 ]
+
+[[release]]
+version = "0.8.1"
+date = 2026-12-26
+lead = "Only the website changed. The program is the same as 0.8.0."
 
 [[release]]
 version = "0.8.0"

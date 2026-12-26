@@ -99,7 +99,8 @@
       </details>
       <details>
         <summary>Is Sideporch ready for my team?</summary>
-        <p>Try your daily tasks on the <a href="{{ config.extra.demo }}">live demo</a>. It resets every night. Expect rough edges and breaking changes before version 1.0. Keep backups and check the <a href="{{ config.extra.repo }}/releases">release notes</a> before updating.</p>
+        {% set log = load_data(path="data/changelog.toml") %}
+        <p>Try your daily tasks on the <a href="{{ config.extra.demo }}">live demo</a>. It resets every night. Expect rough edges and breaking changes before version 1.0. Keep backups. Before updating, <a href="{{ get_url(path='@/changelog.md') }}">check what changed{% for release in log.release %}{% if release.date %} in v{{ release.version }}{% break %}{% endif %}{% endfor %}</a>.</p>
       </details>
     </div>
   </section>

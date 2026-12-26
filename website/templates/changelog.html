@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% block title %}{{ page.title }} · Sideporch{% endblock %}
+{% block head %}
+  <link rel="alternate" type="application/atom+xml" title="Sideporch releases" href="{{ config.extra.repo }}/releases.atom">
+{% endblock %}
+{% block body_class %}changelog{% endblock %}
+{% block content %}
+{% set log = load_data(path="data/changelog.toml") %}
+<main id="content" tabindex="-1" data-pagefind-body>
+  <div class="release-banner">
+    {% include "partials/garden.html" %}
+    <h1>{{ page.title }}</h1>
+    <p>
+      <a href="{{ get_url(path='@/docs/get-started/update.md') }}">How to update <span aria-hidden="true">→</span></a>
+      <a href="{{ config.extra.repo }}/releases.atom"><svg aria-hidden="true" viewBox="0 0 20 20" width="17" height="17"><circle cx="4" cy="16" r="2" fill="currentColor"/><path d="M3 9a8 8 0 0 1 8 8M3 3a14 14 0 0 1 14 14" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" fill="none"/></svg>Release feed</a>
+    </p>
+  </div>
+  <div class="release-layout">
+    <nav class="release-index toc" aria-label="Releases" data-pagefind-ignore>
+      <details>
+        <summary>Jump to a version</summary>
+        <ul>
+          {% for release in log.release %}{% if not release.date %}{% continue %}{% endif %}
+          <li><a href="#v{{ release.version }}">v{{ release.version }}
+            {% if release.before %}<span class="upgrade-steps">Upgrade steps</span>{% else %}<span>{{ release.date | date(format="%-d %b %Y") }}</span>{% endif %}
+          </a></li>
+          {% endfor %}
+        </ul>
+        <p>Admins see new releases in the app under <strong>Admin → Updates</strong>.</p>
+      </details>
+    </nav>
+    <div class="releases">
+      {% set_global latest = true %}
+      {% for release in log.release %}
+      {% if not release.date %}{% continue %}{% endif %}
+      {% set tag = "v" ~ release.version %}
+      <article aria-labelledby="{{ tag }}">
+        <div class="release-meta">
+          <h2 id="{{ tag }}">
+            <a href="#{{ tag }}" title="Link to {{ tag }}">{{ tag }}<svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M10 13.8a5 5 0 0 1 0-7.1l3-3a5 5 0 0 1 7.1 7.1l-1.6 1.6M14 10.2a5 5 0 0 1 0 7.1l-3 3a5 5 0 0 1-7.1-7.1l1.6-1.6"/></svg></a>
+          </h2>
+          {% if latest %}<span class="latest">Latest</span>{% endif %}
+          <time datetime="{{ release.date }}">{{ release.date | date(format="%-d %B %Y") }}</time>
+          <a class="full-notes" href="{{ config.extra.repo }}/releases/tag/{{ tag }}" data-pagefind-ignore>Full notes<span class="sr-only"> for {{ tag }} on GitHub</span> <span aria-hidden="true">↗</span></a>
+        </div>
+        {% if release.title %}<h3 class="release-title">{{ release.title | markdown(inline=true) | safe }}</h3>{% endif %}
+        {% if release.lead %}<p class="release-lead">{{ release.lead | markdown(inline=true) | safe }}</p>{% endif %}
+        {% if release.before %}
+        <div class="callout callout-warning">
+          <h3 class="callout-label">Before you upgrade</h3>
+          {% for step in release.before %}<p>{{ step | markdown(inline=true) | safe }}</p>{% endfor %}
+        </div>
+        {% endif %}
+        {% if latest and release.shot %}
+          {% if release.shot == "channel" %}
+            {{<shot name={release.shot} alt="A Sideporch channel with a ranked poll and an open thread." dark={true} />}}
+          {% else %}
+            {{<shot name={release.shot} alt={release.shot | replace(from="-", to=" ") | capitalize} />}}
+          {% endif %}
+        {% endif %}
+        {% if release.new %}{{<changes heading="New" items={release.new} />}}{% endif %}
+        {% if release.fixed %}{{<changes heading="Fixed" items={release.fixed} />}}{% endif %}
+        {% if release.security or release.server %}
+        <div class="server-changes">
+          {% if release.security %}{{<changes heading="Security" items={release.security} />}}{% endif %}
+          {% if release.server %}{{<changes heading="For server admins" items={release.server} />}}{% endif %}
+        </div>
+        {% endif %}
+      </article>
+      {% set_global latest = false %}
+      {% endfor %}
+    </div>
+  </div>
+</main>
+{% endblock %}

@@ -17,6 +17,11 @@ To look at a build with a plain static server, give it the address:
 ## Layout
 
 - `content/_index.md`: the landing page; its layout is `templates/index.html`.
+- [The changelog](content/changelog.md) and the app share
+  [data/changelog.toml](data/changelog.toml). Add releases at the top and
+  leave out `date` until release day. The site skips undated entries. Only the
+  newest published release can show a screenshot. The `shot` component reads
+  its version from [data/screenshots.toml](data/screenshots.toml).
 - `content/docs/`: the documentation, one directory per section, and one
   per group of pages inside a section (like `integrations/automations/`);
   the sidebar, breadcrumbs and previous/next links follow that nesting. Order

@@ -62,7 +62,7 @@ curl -fsSL https://raw.githubusercontent.com/niklas-heer/sideporch/main/install.
 
 ## Status
 
-Sideporch is young. It works end to end, but expect rough edges, and breaking changes before 1.0. Keep backups, and read the [release notes](https://github.com/niklas-heer/sideporch/releases) before updating.
+Sideporch is young. It works end to end, but expect rough edges, and breaking changes before 1.0. Keep backups, and read the [changelog](https://sideporch.app/changelog/) before updating.
 
 It has no voice or video calls, and messages are not end-to-end encrypted: whoever runs the server can read them. It runs on one server, which [load tests](https://sideporch.app/docs/community/server/server-size/) show is plenty for a few thousand people. [What Sideporch is, and isn't](https://sideporch.app/docs/get-started/what-is-sideporch/) has the details.
 

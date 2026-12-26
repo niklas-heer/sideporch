@@ -66,3 +66,12 @@
 {%- if caption %}<figcaption>{{ caption }} <span class="shot-version">Sideporch {{ screenshots.version }}</span></figcaption>{% endif -%}
 </figure>
 {% endcomponent product_shot %}
+
+{% component changes(heading: string, items) %}
+<div class="changes">
+  <h3>{{ heading }}</h3>
+  <ul>
+    {% for item in items %}<li>{{ item | markdown(inline=true) | safe }}</li>{% endfor %}
+  </ul>
+</div>
+{% endcomponent changes %}

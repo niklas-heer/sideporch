@@ -4,6 +4,7 @@
     <li><a href="{{ get_url(path='@/_index.md') }}#features">Features</a></li>
     <li><a href="{{ get_url(path='@/_index.md') }}#try">Sample chat</a></li>
     <li><a href="{{ get_url(path='@/docs/_index.md') }}">Docs</a></li>
+    <li><a href="{{ get_url(path='@/changelog.md') }}"{% if current_path == "/changelog/" %} aria-current="page"{% endif %}>Changelog</a></li>
     <li><a href="{{ get_url(path='@/_index.md') }}#install">Install</a></li>
     <li><a href="{{ config.extra.repo }}">GitHub <span aria-hidden="true">↗</span></a></li>
     <li><button type="button" class="nav-search" data-search-open aria-label="Search the docs" aria-keyshortcuts="/ Control+K Meta+K" hidden>

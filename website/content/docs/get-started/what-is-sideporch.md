@@ -17,7 +17,7 @@ Sideporch is team chat you run yourself: channels, threads and direct messages f
 - **Works with your tools.** Monitors, CI and bots post through [Slack-compatible webhooks](@/docs/integrations/incoming-webhooks.md), so tools like Gatus and Grafana work unchanged. [Automations in Lua or Morrow](@/docs/integrations/automations/_index.md) do the rest.
 
 {% <note> %}
-Sideporch is young. It works end to end, but expect rough edges, and read the [release notes](https://github.com/niklas-heer/sideporch/releases) before upgrading, until 1.0.
+Sideporch is young. It works end to end, but expect rough edges, and read the [changelog](@/changelog.md) before upgrading, until 1.0.
 {% </note> %}
 
 ## Good to know
