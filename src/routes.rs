@@ -43,6 +43,7 @@ pub mod federation;
 mod gifs;
 mod later;
 mod message;
+mod news;
 mod notifications;
 mod oidc;
 mod profile;
@@ -131,6 +132,7 @@ pub fn router(state: AppState) -> Router {
         .merge(credentials::router())
         .merge(bots::router())
         .merge(crate::api::router())
+        .merge(news::router())
         .merge(updates::router())
         .merge(federation::router())
         .merge(speech::router())
@@ -248,11 +250,12 @@ pub fn sidebar_with_update(
     sidebar.level_up = crate::community::level_up(conn, user_id)?;
     let demo = crate::demo::Demo::load(conn)?;
     sidebar.demo = demo.enabled.then(|| demo.notice());
-    let is_admin: bool = conn.query_row(
-        "SELECT is_admin FROM users WHERE id = ?1",
+    let (is_admin, seen, created_at): (bool, String, i64) = conn.query_row(
+        "SELECT is_admin, news_seen, created_at FROM users WHERE id = ?1",
         [user_id],
-        |row| row.get(0),
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
     )?;
+    sidebar.news = crate::news::unseen(&seen, created_at);
     sidebar.paused = crate::notifications::paused_label(conn, user_id, crate::now_ms())?;
     sidebar.sounds = crate::sounds::settings(conn, user_id)?.enabled;
     if is_admin {

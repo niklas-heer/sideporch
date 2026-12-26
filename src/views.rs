@@ -30,6 +30,7 @@ pub mod federation;
 pub mod gifs;
 pub mod later;
 pub mod messages;
+pub mod news;
 pub mod notifications;
 pub mod profile;
 pub mod search;
@@ -674,10 +675,15 @@ fn account_menu(shell: &Shell<'_>) -> Markup {
                     span class="block truncate text-xs text-haint" {
                         @if let Some(label) = &shell.sidebar.paused {
                             span class="font-semibold text-white" { (label) }
+                        } @else if let Some(version) = shell.sidebar.news {
+                            "New in Sideporch " (version)
                         } @else {
                             "Account and settings"
                         }
                     }
+                }
+                @if shell.sidebar.news.is_some() {
+                    span class="h-2 w-2 shrink-0 rounded-full bg-lamp" {}
                 }
                 (icon(icons::CARET_UP_DOWN, "h-4 w-4 shrink-0 opacity-70"))
             }
@@ -694,6 +700,13 @@ fn account_menu(shell: &Shell<'_>) -> Markup {
                     (icon(icons::BELL, "h-4 w-4 shrink-0 opacity-80"))
                     span class="flex-1" { "Notifications" }
                     span data-push-state class="text-xs text-haint" { "Off" }
+                }
+                a href="/whats-new" class="flex items-center gap-2.5 rounded-lg px-3 py-1.5 hover:bg-floor-2 hover:text-white" {
+                    (icon(icons::SPARKLE, "h-4 w-4 shrink-0 opacity-80"))
+                    span class="flex-1" { "What's new" }
+                    @if let Some(version) = shell.sidebar.news {
+                        span class="rounded-full bg-lamp px-2 text-xs font-bold text-floor" { (version) }
+                    }
                 }
                 @if user.is_admin || user.may(crate::community::Permission::Moderate) {
                     div class="my-1 border-t border-floor-2" {}

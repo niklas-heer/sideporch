@@ -966,6 +966,12 @@ CREATE TRIGGER reminders_used_ids AFTER DELETE ON reminders BEGIN
 END;
 ",
     ),
+    Migration::Sql(
+        r"
+-- The version a person ran when they last looked at What's new.
+ALTER TABLE users ADD COLUMN news_seen TEXT NOT NULL DEFAULT '';
+",
+    ),
 ];
 
 /// Recreates the search index with prefix indexes, which make the prefix

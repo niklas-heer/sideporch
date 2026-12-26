@@ -41,7 +41,8 @@ pub fn updates_page(shell: &Shell<'_>, view: &UpdatesView<'_>) -> Markup {
                 p {
                     "Sideporch " strong { (current) } ", " (method_label(view.method))
                     @if let Some(program) = view.program { " at " code class="break-all" { (program.display()) } }
-                    "."
+                    ". "
+                    a href="/whats-new" class="underline" { "What's new in it" }
                 }
             }))
             (releases(view))
@@ -95,7 +96,7 @@ fn releases(view: &UpdatesView<'_>) -> Markup {
                                 span class="rounded bg-red-100 px-1.5 text-xs font-bold text-red-800 dark:bg-red-950 dark:text-red-200" { "Security" }
                             }
                             span class="text-sm text-muted dark:text-haint" { (super::timestamp_date(release.published_at)) }
-                            a href=(release.url) class="ml-auto text-sm underline" { "What changed" }
+                            a href={ (crate::news::WEBSITE) "#v" (release.version) } class="ml-auto text-sm underline" { "What changed" }
                         }
                     }
                 }

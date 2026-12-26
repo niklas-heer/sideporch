@@ -178,6 +178,8 @@ pub struct Sidebar {
     pub paused: Option<String>,
     /// Whether the person turned notification sounds on.
     pub sounds: bool,
+    /// The version whose news the person hasn't looked at.
+    pub news: Option<crate::updates::Version>,
 }
 
 #[derive(Debug, Clone)]
@@ -1280,6 +1282,7 @@ pub fn sidebar(conn: &Connection, user_id: i64) -> AppResult<Sidebar> {
         demo: None,
         paused: None,
         sounds: false,
+        news: None,
     })
 }
 

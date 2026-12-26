@@ -21,7 +21,7 @@ Every six hours Sideporch asks GitHub which releases exist. Nothing about your s
 | Updates have waited for two months | A reminder that comes back every day. |
 | A newer release fixes a security problem | A red reminder, right away, that comes back every day. |
 
-Releases that fix security problems have a **Security** section in their [release notes](https://github.com/niklas-heer/sideporch/releases).
+Each release listed there links to its entry in the [changelog](@/changelog.md). Releases that fix security problems have a **Security** section.
 
 To keep Sideporch from contacting GitHub at all, for example on a server without internet access, start it with `--update-check false` (or `SIDEPORCH_UPDATE_CHECK=false`). Admins can also turn checking off under Admin → Updates.
 
@@ -43,7 +43,7 @@ Sideporch never replaces a program that pacman installed, or any program in `/us
 Releases up to 0.7.1 don't detect the pacman package and suggest `sudo sideporch update`. Don't run it there.
 {% </note> %}
 
-Read the release notes first: anything you need to do before upgrading is listed there.
+Read the [changelog](@/changelog.md) first: anything you need to do before upgrading is listed there. Every commit in a release is in its [notes on GitHub](https://github.com/niklas-heer/sideporch/releases).
 
 ## `sideporch update`
 
@@ -93,6 +93,16 @@ Homebrew, Nix, pacman and container installs update the way they were installed;
 On start, Sideporch applies every database change between the version you ran and the new one, in order, each in its own transaction. An interrupted upgrade picks up where it stopped.
 
 Before it changes the database, Sideporch keeps a copy of it in `upgrade-backups/` in the data directory. It keeps the newest three copies.
+
+## What people see afterwards
+
+{% <note kind="tip"> %}
+New in 0.8.2.
+{% </note> %}
+
+Everyone can open the menu under their name and choose **What's new** to read what changed, up to the version your server runs. Admins also see what to do before upgrading and what changed for the server.
+
+After a release with larger changes, a dot appears at each person's name until they open **What's new**. People who joined after the release came out don't get the dot. The text is part of the program, so it also works without internet access.
 
 ## Go back to the version before
 

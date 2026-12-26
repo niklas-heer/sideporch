@@ -4,7 +4,7 @@ description = "Pick one of 20 themes, and set your picture, status, bio and favo
 weight = 8
 +++
 
-Everything about your account is under your name at the bottom of the sidebar.
+Everything about your account is under your name at the bottom of the sidebar. **What's new** in the same menu shows what changed in Sideporch.
 
 ## Themes
 

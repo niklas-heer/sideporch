@@ -31,6 +31,8 @@
                 ./website/content/docs
                 # The store's example files are read by a test.
                 ./website/static/automations
+                # Built into the program as What's new.
+                ./website/data/changelog.toml
               ];
             };
             cargoLock = {

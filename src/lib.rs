@@ -32,6 +32,7 @@ mod markdown;
 mod markup;
 mod mcp;
 mod messages;
+mod news;
 mod notifications;
 mod oidc;
 mod outgoing;
